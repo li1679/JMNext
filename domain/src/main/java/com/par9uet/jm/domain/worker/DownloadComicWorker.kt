@@ -24,7 +24,7 @@ import com.par9uet.jm.data.database.model.UpdateComicProgress
 import com.par9uet.jm.data.database.model.UpdateComicStatus
 import com.par9uet.jm.data.database.model.UpdateComicZipPath
 import com.par9uet.jm.data.repository.ComicRepository
-import com.par9uet.jm.data.network.model.ComicPicListResponse
+import com.par9uet.jm.core.model.ComicImagePage
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.domain.store.DownloadToastAggregator
 import com.par9uet.jm.data.storage.LocalSettingManager
@@ -187,7 +187,7 @@ class DownloadComicWorker(
             val comicId = downloadTask.id
             when (val data = comicRepository.getComicPicList(comicId)) {
                 is NetWorkResult.Error -> throw IllegalStateException(data.message)
-                is NetWorkResult.Success<ComicPicListResponse> -> {
+                is NetWorkResult.Success<ComicImagePage> -> {
                     if (data.data.list.isEmpty()) {
                         throw IllegalStateException("图片列表为空")
                     }
@@ -229,7 +229,7 @@ class DownloadComicWorker(
         dir: File,
         index: Int,
         url: String,
-        response: ComicPicListResponse,
+        response: ComicImagePage,
         speedOwnerId: Int,
     ): String {
         val file = File(dir, "$index.webp")
@@ -244,10 +244,10 @@ class DownloadComicWorker(
             index = index,
             comicId = downloadTask.id,
             originSrc = url,
-            __scrambleId = response.__scrambleId,
-            __speed = response.__speed,
+            __scrambleId = response.scrambleId,
+            __speed = response.speed,
             picImageLoader = picImageLoader,
-            __aId = response.__aId
+            __aId = response.photoId
         )
         try {
             withDownloadTimeout(DOWNLOAD_PAGE_TIMEOUT_MS) {

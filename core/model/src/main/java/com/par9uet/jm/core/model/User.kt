@@ -13,6 +13,8 @@ data class User(
     val currentCollectCount: Int,
     val maxCollectCount: Int,
     val jCoin: Int,
+    val email: String? = null,
+    val expPercent: Double? = null,
 ) {
     companion object {
         fun create(): User {

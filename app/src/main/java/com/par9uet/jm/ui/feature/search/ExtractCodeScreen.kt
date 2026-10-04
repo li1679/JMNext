@@ -99,10 +99,8 @@ fun ExtractCodeScreen(
                 .getOrNull()
         }
         when (result) {
-            is NetWorkResult.Success<*> -> {
-                @Suppress("UNCHECKED_CAST")
-                val comic = (result.data as com.par9uet.jm.data.network.model.ComicDetailResponse).toComic()
-                previewComic = comic
+            is NetWorkResult.Success -> {
+                previewComic = result.data
             }
             is NetWorkResult.Error -> {
                 toastManager.showAsync("获取漫画详情失败：${result.message}")

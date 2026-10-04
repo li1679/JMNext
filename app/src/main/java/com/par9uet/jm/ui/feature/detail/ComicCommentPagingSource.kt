@@ -4,7 +4,7 @@ import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.par9uet.jm.core.model.Comment
 import com.par9uet.jm.data.repository.ComicRepository
-import com.par9uet.jm.data.network.model.CommentListResponse
+import com.par9uet.jm.core.model.PageData
 import com.par9uet.jm.data.network.model.NetWorkResult
 
 class ComicCommentPagingSource(
@@ -19,8 +19,8 @@ class ComicCommentPagingSource(
                 LoadResult.Error(Exception(data.message))
             }
 
-            is NetWorkResult.Success<CommentListResponse> -> {
-                val list = data.data.toCommentList()
+            is NetWorkResult.Success<PageData<Comment>> -> {
+                val list = data.data.list
                 // 以本页是否装满判断结束：内置数据源的 total 是当前页条数而非总数
                 val isLastPage = data.data.list.size < params.loadSize
                 LoadResult.Page(

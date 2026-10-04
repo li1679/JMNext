@@ -16,4 +16,7 @@ data class Comment(
     val sourceComicName: String = "",
     val sourceChapterId: String = "",
     val sourceBlogId: String = "",
+    val gender: String? = null,
+    val updatedAt: String? = null,
+    val postedAt: String? = null,
 )

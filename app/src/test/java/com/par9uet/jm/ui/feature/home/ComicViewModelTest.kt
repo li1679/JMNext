@@ -1,6 +1,6 @@
 package com.par9uet.jm.ui.feature.home
 
-import com.par9uet.jm.data.network.model.HomeSwiperComicListItemResponse
+ import com.par9uet.jm.core.model.HomeComicSwiperItem
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.repository.ComicTagFilter
@@ -19,14 +19,14 @@ class ComicViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val repository = mockk<ComicRepository>()
-            val first = CompletableDeferred<NetWorkResult<List<HomeSwiperComicListItemResponse>>>()
+             val first = CompletableDeferred<NetWorkResult<List<HomeComicSwiperItem>>>()
             coEvery { repository.getHomeSwiperComicList() } coAnswers { first.await() }
             val model = ComicViewModel(repository, ComicTagFilter())
             model.ensureHomeComic()
             model.refreshHomeComic()
             runCurrent()
             model.refreshHomeComic()
-            first.complete(NetWorkResult.Success(listOf(HomeSwiperComicListItemResponse("a", "A", "a", "", "", emptyList()))))
+             first.complete(NetWorkResult.Success(listOf(HomeComicSwiperItem(id = "a", title = "A", list = emptyList()))))
             runCurrent()
             coVerify(exactly = 1) { repository.getHomeSwiperComicList() }
             coEvery { repository.getHomeSwiperComicList() } returns NetWorkResult.Error("offline")

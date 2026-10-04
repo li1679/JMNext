@@ -5,7 +5,7 @@ import androidx.paging.PagingState
 import com.par9uet.jm.core.model.Comic
 import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.data.network.model.WeekRecommendComicResponse
+import com.par9uet.jm.core.model.PageData
 
 data class WeekFilter(
     val categoryId: String? = null,
@@ -34,8 +34,8 @@ class WeekComicPagingSource(
                 LoadResult.Error(Exception(data.message))
             }
 
-            is NetWorkResult.Success<WeekRecommendComicResponse> -> {
-                val list = data.data.toComicList()
+            is NetWorkResult.Success<PageData<Comic>> -> {
+                val list = data.data.list
                 val isLastPage = data.data.list.size < params.loadSize
                 LoadResult.Page(
                     data = list,

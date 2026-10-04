@@ -11,10 +11,8 @@ import com.par9uet.jm.core.model.SignInData
 import com.par9uet.jm.core.model.TagFilterLogic
 import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.repository.UserRepository
-import com.par9uet.jm.data.network.model.LoginResponse
+import com.par9uet.jm.core.model.User
 import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.data.network.model.SignInDataResponse
-import com.par9uet.jm.data.network.model.SignInResponse
 import com.par9uet.jm.domain.store.DownloadManager
 import com.par9uet.jm.core.common.ToastManager
 import com.par9uet.jm.domain.store.UserManager
@@ -97,12 +95,8 @@ class UserViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<LoginResponse> -> {
-                    userManager.updateUser(
-                        data.data.toUser(
-                            password = password
-                        )
-                    )
+                is NetWorkResult.Success<User> -> {
+                    userManager.updateUser(data.data)
                 }
             }
             _loginState.update {
@@ -264,7 +258,7 @@ class UserViewModel(
                 }
 
                 is NetWorkResult.Success -> {
-                    _folderList.value = data.data.folder_list ?: emptyMap()
+                    _folderList.value = data.data.folderList ?: emptyMap()
                 }
             }
         }
@@ -324,7 +318,7 @@ class UserViewModel(
                     }
 
                     is NetWorkResult.Success -> {
-                        val comics = data.data.toComicList()
+                        val comics = data.data.list
                         comics.flatMap { it.tagList }.forEach { tag ->
                             tagCounts[tag] = (tagCounts[tag] ?: 0) + 1
                         }
@@ -478,10 +472,10 @@ class UserViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<SignInDataResponse> -> {
+                is NetWorkResult.Success<SignInData> -> {
                     _signInDataState.update {
                         it.copy(
-                            data = data.data.toSignData()
+                            data = data.data
                         )
                     }
                 }
@@ -518,12 +512,12 @@ class UserViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<SignInResponse> -> {
-                    toastManager.showAsync(data.data.msg)
+                is NetWorkResult.Success<Unit> -> {
+                    toastManager.showAsync("签到成功")
                     getSignInData()
                     _signInState.update {
                         it.copy(
-                            data = data.data.msg
+                            data = "签到成功"
                         )
                     }
                 }

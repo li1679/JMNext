@@ -4,7 +4,7 @@ import android.content.Context
 import coil.ImageLoader
 import com.par9uet.jm.core.common.ToastManager
 import com.par9uet.jm.data.database.dao.DownloadComicDao
-import com.par9uet.jm.data.network.model.ComicPicListResponse
+ import com.par9uet.jm.core.model.ComicImagePage
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.storage.LocalSettingManager
@@ -58,8 +58,8 @@ class ComicReadViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val repository = mockk<ComicRepository>()
-            val first = CompletableDeferred<NetWorkResult<ComicPicListResponse>>()
-            val second = CompletableDeferred<NetWorkResult<ComicPicListResponse>>()
+             val first = CompletableDeferred<NetWorkResult<ComicImagePage>>()
+             val second = CompletableDeferred<NetWorkResult<ComicImagePage>>()
             coEvery { repository.getComicDetail(any()) } returns NetWorkResult.Error("detail unavailable")
             coEvery { repository.getComicPicList(1) } coAnswers { withContext(NonCancellable) { first.await() } }
             coEvery { repository.getComicPicList(2) } coAnswers { second.await() }
@@ -73,9 +73,9 @@ class ComicReadViewModelTest {
             runCurrent()
             model.loadChapter(2, false, context) { callbacks += 2 }
             runCurrent()
-            second.complete(NetWorkResult.Success(ComicPicListResponse(listOf("second.webp"), 2, 0, "1")))
-            runCurrent()
-            first.complete(NetWorkResult.Success(ComicPicListResponse(listOf("first.webp"), 1, 0, "1")))
+             second.complete(NetWorkResult.Success(ComicImagePage(listOf("second.webp"), 2, 0, "1")))
+             runCurrent()
+             first.complete(NetWorkResult.Success(ComicImagePage(listOf("first.webp"), 1, 0, "1")))
             runCurrent()
             assertEquals(model.comicPicState.value.errorMsg, listOf(2), callbacks)
             assertEquals(2, model.loadedComicId.intValue)

@@ -18,6 +18,12 @@ data class Comic(
     val price: Int,
     val isBuy: Boolean = false,
     val tagsComplete: Boolean = false,
+    val coverUrl: String? = null,
+    val categoryId: String? = null,
+    val categoryName: String? = null,
+    val subCategoryId: String? = null,
+    val subCategoryName: String? = null,
+    val updatedAt: Int? = null,
 ) {
     companion object {
         fun create(

@@ -1,6 +1,6 @@
 package com.par9uet.jm.data.repository.impl
 
-import com.par9uet.jm.data.network.model.HomeSwiperComicListItemResponse
+import com.par9uet.jm.core.model.HomeComicSwiperItem
 import com.par9uet.jm.data.network.model.NetWorkResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -10,10 +10,10 @@ import kotlinx.coroutines.coroutineScope
 internal data class HomeSectionRequest(
     val id: String,
     val title: String,
-    val load: suspend () -> List<HomeSwiperComicListItemResponse>,
+    val load: suspend () -> List<HomeComicSwiperItem>,
 )
 
-internal suspend fun loadHomeSections(requests: List<HomeSectionRequest>): NetWorkResult<List<HomeSwiperComicListItemResponse>> = coroutineScope {
+internal suspend fun loadHomeSections(requests: List<HomeSectionRequest>): NetWorkResult<List<HomeComicSwiperItem>> = coroutineScope {
     val results = requests.map { request -> async {
         try {
             NetWorkResult.Success(request.load())
@@ -29,9 +29,9 @@ internal suspend fun loadHomeSections(requests: List<HomeSectionRequest>): NetWo
         NetWorkResult.Success(results.flatMapIndexed { index, result ->
             when (result) {
                 is NetWorkResult.Success -> result.data
-                is NetWorkResult.Error -> listOf(HomeSwiperComicListItemResponse(
-                    requests[index].id, requests[index].title, requests[index].id,
-                    "builtin", "", emptyList(), errorMessage = result.message,
+                is NetWorkResult.Error -> listOf(HomeComicSwiperItem(
+                    requests[index].id, requests[index].title, emptyList(), errorMessage = result.message,
+                    slug = requests[index].id, type = "builtin", filterValue = "",
                 ))
             }
         })

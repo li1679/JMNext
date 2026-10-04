@@ -85,6 +85,7 @@ class EmbeddedClientManager(
             }
             .build()
         val jmClient = JmApiClient(config, clientWithCookieInjection, context.cookieManager, domainManager)
+        jmClient.initializeAsync()
 
         return jmClient
     }

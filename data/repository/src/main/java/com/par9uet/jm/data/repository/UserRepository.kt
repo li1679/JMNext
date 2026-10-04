@@ -1,35 +1,34 @@
 package com.par9uet.jm.data.repository
 
 import com.par9uet.jm.core.model.CollectComicOrderFilter
-import com.par9uet.jm.data.network.model.LoginResponse
+import com.par9uet.jm.core.model.Comic
+import com.par9uet.jm.core.model.Comment
+import com.par9uet.jm.core.model.PageData
+import com.par9uet.jm.core.model.SignInData
+import com.par9uet.jm.core.model.User
 import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.data.network.model.SignInDataResponse
-import com.par9uet.jm.data.network.model.SignInResponse
-import com.par9uet.jm.data.network.model.UserCollectComicListResponse
-import com.par9uet.jm.data.network.model.UserHistoryComicListResponse
-import com.par9uet.jm.data.network.model.UserHistoryCommentListResponse
 
 interface UserRepository {
-    suspend fun login(username: String, password: String): NetWorkResult<LoginResponse>
+    suspend fun login(username: String, password: String): NetWorkResult<User>
     suspend fun getCollectComicList(
         page: Int = 1,
         order: CollectComicOrderFilter = CollectComicOrderFilter.COLLECT_TIME,
         folderId: Int = 0
-    ): NetWorkResult<UserCollectComicListResponse>
+    ): NetWorkResult<PageData<Comic>>
 
-    suspend fun getHistoryComicList(page: Int = 1): NetWorkResult<UserHistoryComicListResponse>
+    suspend fun getHistoryComicList(page: Int = 1): NetWorkResult<PageData<Comic>>
     suspend fun deleteHistoryComic(id: Int): NetWorkResult<Unit>
     suspend fun getHistoryCommentList(
         page: Int = 1,
         userId: Int
-    ): NetWorkResult<UserHistoryCommentListResponse>
+    ): NetWorkResult<PageData<Comment>>
 
     suspend fun getSignData(
         userId: Int,
-    ): NetWorkResult<SignInDataResponse>
+    ): NetWorkResult<SignInData>
 
     suspend fun signIn(
         userId: Int,
         dailyId: Int,
-    ): NetWorkResult<SignInResponse>
+    ): NetWorkResult<Unit>
 }

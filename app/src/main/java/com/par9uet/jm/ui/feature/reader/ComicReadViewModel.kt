@@ -15,9 +15,7 @@ import com.par9uet.jm.domain.image.ComicPicImageState
 import com.par9uet.jm.data.database.model.DownloadComic
 import com.par9uet.jm.data.database.dao.DownloadComicDao
 import com.par9uet.jm.data.repository.ComicRepository
-import com.par9uet.jm.data.network.model.CollectComicResponse
-import com.par9uet.jm.data.network.model.ComicDetailResponse
-import com.par9uet.jm.data.network.model.ComicPicListResponse
+import com.par9uet.jm.core.model.ComicImagePage
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.data.storage.LocalSettingManager
 import com.par9uet.jm.domain.store.ReadHistoryManager
@@ -183,8 +181,8 @@ class ComicReadViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<ComicDetailResponse> -> {
-                    val comic = data.data.toComic()
+                is NetWorkResult.Success<Comic> -> {
+                    val comic = data.data
                     readHistoryComicId.intValue = readHistoryManager.historyKey(comic, comicId)
                     _comicDetailState.update {
                         it.copy(
@@ -208,7 +206,7 @@ class ComicReadViewModel(
 
     private fun updateCollectState(comicId: Int, targetCollect: Boolean) {
         viewModelScope.launch {
-            when (val data: NetWorkResult<CollectComicResponse> = if (targetCollect) {
+            when (val data: NetWorkResult<Unit> = if (targetCollect) {
                 comicRepository.collectComic(comicId)
             } else {
                 comicRepository.unCollectComic(comicId)
@@ -217,7 +215,7 @@ class ComicReadViewModel(
                     toastManager.showAsync(data.message)
                 }
 
-                is NetWorkResult.Success<CollectComicResponse> -> {
+                is NetWorkResult.Success<Unit> -> {
                     toastManager.showAsync(if (targetCollect) "收藏成功" else "取消收藏成功")
                     _comicDetailState.update {
                         val currentData = it.data
@@ -254,7 +252,7 @@ class ComicReadViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<ComicPicListResponse> -> {
+                is NetWorkResult.Success<ComicImagePage> -> {
                     _comicPicState.update {
                         it.copy(
                             data = data.data.list.mapIndexed { index, item ->
@@ -262,13 +260,13 @@ class ComicReadViewModel(
                                     index,
                                     comicId,
                                     item,
-                                    data.data.__scrambleId,
-                                    data.data.__speed,
+                                    data.data.scrambleId,
+                                    data.data.speed,
                                     picImageLoader,
                                     imageFetcher = {
                                         comicRepository.downloadImageBytes(comicId, index)
                                     },
-                                    __aId = data.data.__aId
+                                    __aId = data.data.photoId
                                 )
                             }
                         )

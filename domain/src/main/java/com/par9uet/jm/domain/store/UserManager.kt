@@ -3,7 +3,6 @@ package com.par9uet.jm.domain.store
 import com.par9uet.jm.core.model.User
 import com.par9uet.jm.data.repository.UserRepository
 import com.par9uet.jm.data.network.Retrofit
-import com.par9uet.jm.data.network.model.LoginResponse
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.data.storage.CookieStorage
 import com.par9uet.jm.data.storage.UserStorage
@@ -90,12 +89,8 @@ class UserManager(
                 }
             }
 
-            is NetWorkResult.Success<LoginResponse> -> {
-                updateUser(
-                    data.data.toUser(
-                        password = password
-                    )
-                )
+            is NetWorkResult.Success<User> -> {
+                updateUser(data.data)
             }
         }
         _userState.update {

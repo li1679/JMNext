@@ -9,10 +9,6 @@ import com.par9uet.jm.core.model.Comic
 import com.par9uet.jm.data.database.dao.DownloadComicDao
 import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.repository.UserRepository
-import com.par9uet.jm.data.network.model.CollectComicResponse
-import com.par9uet.jm.data.network.model.ComicDetailResponse
-import com.par9uet.jm.data.network.model.CommentComicResponse
-import com.par9uet.jm.data.network.model.LikeComicResponse
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.domain.store.RemoteSettingManager
 import com.par9uet.jm.core.common.ToastManager
@@ -68,11 +64,11 @@ class ComicDetailViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<ComicDetailResponse> -> {
+                is NetWorkResult.Success<Comic> -> {
                     if (requestId == comicDetailRequestId) {
                         _comicDetailState.update {
                             it.copy(
-                                data = data.data.toComic()
+                                data = data.data
                             )
                         }
                     }
@@ -109,7 +105,7 @@ class ComicDetailViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<LikeComicResponse> -> {
+                is NetWorkResult.Success<Unit> -> {
                     toastManager.showAsync("喜欢成功")
                     _comicDetailState.update { state ->
                         val currentData = state.data
@@ -155,7 +151,7 @@ class ComicDetailViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<CollectComicResponse> -> {
+                is NetWorkResult.Success<Unit> -> {
                     toastManager.showAsync("收藏成功")
                     _comicDetailState.update { state ->
                         val currentData = state.data
@@ -194,7 +190,7 @@ class ComicDetailViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<CollectComicResponse> -> {
+                is NetWorkResult.Success<Unit> -> {
                     toastManager.showAsync("取消收藏成功")
                     _comicDetailState.update { state ->
                         val currentData = state.data
@@ -225,7 +221,7 @@ class ComicDetailViewModel(
         viewModelScope.launch {
             val order = com.par9uet.jm.core.model.CollectComicOrderFilter.COLLECT_TIME
             when (val data = userRepository.getCollectComicList(1, order, 0)) {
-                is NetWorkResult.Success -> _folderList.value = data.data.folder_list ?: emptyMap()
+                is NetWorkResult.Success -> _folderList.value = data.data.folderList ?: emptyMap()
                 else -> {}
             }
         }
@@ -248,7 +244,7 @@ class ComicDetailViewModel(
                 is NetWorkResult.Error -> {
                     _collectComicState.update { it.copy(isError = true, errorMsg = data.message) }
                 }
-                is NetWorkResult.Success<CollectComicResponse> -> {
+                is NetWorkResult.Success<Unit> -> {
                     // 如果选择了非默认夹，再移动到目标夹
                     if (folderId != "0") {
                         when (val moveResult = comicRepository.moveComicToFolder(comicId, folderId)) {
@@ -340,22 +336,10 @@ class ComicDetailViewModel(
                     toastManager.showAsync(data.message)
                 }
 
-                is NetWorkResult.Success<CommentComicResponse> -> {
+                is NetWorkResult.Success<Unit> -> {
                     log("commentArg $content, $comicId, $commentId")
-                    val status = data.data.status.trim()
-                    val isSuccess = status.isBlank()
-                        || status.equals("ok", ignoreCase = true)
-                        || status.equals("success", ignoreCase = true)
-                    if (isSuccess) {
-                        toastManager.showAsync(data.data.msg.ifBlank { "发送成功" })
-                        onSuccess?.invoke()
-                    } else {
-                        val message = data.data.msg.ifBlank { "发送评论失败" }
-                        _commentComicState.update {
-                            it.copy(isError = true, errorMsg = message)
-                        }
-                        toastManager.showAsync(message)
-                    }
+                    toastManager.showAsync("发送成功")
+                    onSuccess?.invoke()
                 }
             }
             _commentComicState.update {
@@ -378,7 +362,7 @@ class ComicDetailViewModel(
                     onResult(false)
                 }
 
-                is NetWorkResult.Success<CommentComicResponse> -> {
+                is NetWorkResult.Success<Unit> -> {
                     _likedCommentIds.update { it + commentId }
                     onResult(true)
                 }

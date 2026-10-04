@@ -3,23 +3,20 @@ package com.par9uet.jm.data.repository.impl
 import com.par9uet.jm.core.model.CollectComicOrderFilter
 import com.par9uet.jm.data.repository.BaseRepository
 import com.par9uet.jm.data.repository.UserRepository
-import com.par9uet.jm.core.common.log
 import com.par9uet.jm.core.common.logError
-import com.par9uet.jm.data.network.model.LoginResponse
+import com.par9uet.jm.core.model.Comic
+import com.par9uet.jm.core.model.Comment
+import com.par9uet.jm.core.model.PageData
+import com.par9uet.jm.core.model.SignInData
+import com.par9uet.jm.core.model.User
+import com.par9uet.jm.data.repository.impl.mapper.toComic
+import com.par9uet.jm.data.repository.impl.mapper.toComment
+import com.par9uet.jm.data.repository.impl.mapper.toSignInData
+import com.par9uet.jm.data.repository.impl.mapper.toUser
 import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.data.network.model.SignInDataResponse
-import com.par9uet.jm.data.network.model.SignInResponse
-import com.par9uet.jm.data.network.model.UserCollectComicListResponse
-import com.par9uet.jm.data.network.model.UserHistoryComicListResponse
-import com.par9uet.jm.data.network.model.UserHistoryCommentListResponse
 import com.par9uet.jm.core.common.InitManager
 import io.github.jukomu.jmcomic.api.model.ForumQuery
 import io.github.jukomu.jmcomic.api.model.FavoriteQuery
-import io.github.jukomu.jmcomic.api.model.JmAlbumMeta
-import io.github.jukomu.jmcomic.api.model.JmCategoryMeta
-import io.github.jukomu.jmcomic.api.model.JmComment
-import io.github.jukomu.jmcomic.api.model.JmDailyCheckInStatus
-import io.github.jukomu.jmcomic.api.model.JmUserInfo
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,13 +26,13 @@ class UserRepositoryImpl(
     private val embeddedClientManager: EmbeddedClientManager,
 ) : BaseRepository(initManager), UserRepository {
 
-    override suspend fun login(username: String, password: String): NetWorkResult<LoginResponse> {
+    override suspend fun login(username: String, password: String): NetWorkResult<User> {
         return withContext(Dispatchers.IO) {
                 try {
                     val userInfo = withEmbeddedClient { client ->
                         client.login(username, password)
                     }
-                    NetWorkResult.Success(userInfo.toLoginResponse())
+                    NetWorkResult.Success(userInfo.toUser(password))
                 } catch (e: Exception) {
                     NetWorkResult.Error("内置API登录失败：${e.message ?: "未知错误"}")
                 }
@@ -46,7 +43,7 @@ class UserRepositoryImpl(
         page: Int,
         order: CollectComicOrderFilter,
         folderId: Int
-    ): NetWorkResult<UserCollectComicListResponse> {
+    ): NetWorkResult<PageData<Comic>> {
         if (order != CollectComicOrderFilter.COLLECT_TIME) {
             return NetWorkResult.Error("当前收藏接口不支持按更新时间排序")
         }
@@ -62,10 +59,10 @@ class UserRepositoryImpl(
                     val favPage = client.getFavorites(query)
                     val metas = favPage.content().orEmpty()
                     NetWorkResult.Success(
-                        UserCollectComicListResponse(
+                        PageData(
                             count = favPage.totalItems(),
-                            folder_list = favPage.folderList(),
-                            list = metas.map { it.toListItem() },
+                            folderList = favPage.folderList(),
+                            list = metas.map { it.toComic() },
                             total = favPage.totalItems()
                         )
                     )
@@ -75,13 +72,13 @@ class UserRepositoryImpl(
         }
     }
 
-    override suspend fun getHistoryComicList(page: Int): NetWorkResult<UserHistoryComicListResponse> {
+    override suspend fun getHistoryComicList(page: Int): NetWorkResult<PageData<Comic>> {
         return withContext(Dispatchers.IO) {
                 try {
                     NetWorkResult.Success(withEmbeddedClient { client ->
                         val albumMetas = client.getWatchHistory(page)
-                        UserHistoryComicListResponse(
-                            list = albumMetas.map { it.toHistoryListItem() },
+                        PageData(
+                            list = albumMetas.map { it.toComic(includeCategoryTags = true) },
                             total = albumMetas.size
                         )
                     })
@@ -108,7 +105,7 @@ class UserRepositoryImpl(
     override suspend fun getHistoryCommentList(
         page: Int,
         userId: Int
-    ): NetWorkResult<UserHistoryCommentListResponse> {
+    ): NetWorkResult<PageData<Comment>> {
         return withContext(Dispatchers.IO) {
                 try {
                     NetWorkResult.Success(withEmbeddedClient { client ->
@@ -116,8 +113,8 @@ class UserRepositoryImpl(
                             .page(page)
                             .build()
                         val commentList = client.getComments(query)
-                        UserHistoryCommentListResponse(
-                            list = commentList.list.map { it.toHistoryCommentListItem() },
+                        PageData(
+                            list = commentList.list.map { it.toComment() },
                             total = commentList.total
                         )
                     })
@@ -127,12 +124,12 @@ class UserRepositoryImpl(
         }
     }
 
-    override suspend fun getSignData(userId: Int): NetWorkResult<SignInDataResponse> {
+    override suspend fun getSignData(userId: Int): NetWorkResult<SignInData> {
         return withContext(Dispatchers.IO) {
                 try {
                     NetWorkResult.Success(withEmbeddedClient { client ->
                         val status = client.getDailyCheckInStatus(userId.toString())
-                        status.toSignInDataResponse()
+                        status.toSignInData()
                     })
                 } catch (e: Exception) {
                     NetWorkResult.Error("内置API获取签到数据失败：${e.message ?: "未知错误"}")
@@ -140,13 +137,13 @@ class UserRepositoryImpl(
         }
     }
 
-    override suspend fun signIn(userId: Int, dailyId: Int): NetWorkResult<SignInResponse> {
+    override suspend fun signIn(userId: Int, dailyId: Int): NetWorkResult<Unit> {
         return withContext(Dispatchers.IO) {
                 try {
                     withEmbeddedClient { client ->
                         client.doDailyCheckin(userId.toString(), dailyId.toString())
                     }
-                    NetWorkResult.Success(SignInResponse(msg = "签到成功"))
+                    NetWorkResult.Success(Unit)
                 } catch (e: Exception) {
                     NetWorkResult.Error("内置API签到失败：${e.message ?: "未知错误"}")
                 }
@@ -157,104 +154,4 @@ class UserRepositoryImpl(
         return block(embeddedClientManager.getClient())
     }
 
-    private fun JmComment.toHistoryCommentListItem(): UserHistoryCommentListResponse.ListItem {
-        return UserHistoryCommentListResponse.ListItem(
-            AID = aid(),
-            BID = bid(),
-            CID = commentId(),
-            UID = userId(),
-            username = username(),
-            nickname = nickname(),
-            likes = likes().toString(),
-            gender = gender(),
-            update_at = updateAt(),
-            addtime = postDate(),
-            parent_CID = parentCommentId(),
-            name = name(),
-            content = content(),
-            photo = photo() ?: "",
-            spoiler = if (spoiler()) "1" else "0",
-            replys = replys()?.map { it.toHistoryCommentListItem() }
-        )
-    }
-
-    private fun JmAlbumMeta.toListItem(): UserCollectComicListResponse.ListItem {
-        return UserCollectComicListResponse.ListItem(
-            id = id().orEmpty(),
-            author = authors().orEmpty().firstOrNull().orEmpty(),
-            description = description(),
-            name = title().orEmpty(),
-            image = image().orEmpty(),
-            category = category().toCollectCategory(),
-            category_sub = subCategory().toCollectCategory(),
-            tags = tags().orEmpty(),
-        )
-    }
-
-    private fun JmAlbumMeta.toHistoryListItem(): UserHistoryComicListResponse.ListItem {
-        return UserHistoryComicListResponse.ListItem(
-            id = id().orEmpty(),
-            author = authors().orEmpty().firstOrNull().orEmpty(),
-            description = description(),
-            name = title().orEmpty(),
-            image = image().orEmpty(),
-            category = category().toHistoryCategory(),
-            category_sub = subCategory().toHistoryCategory(),
-            tags = tags().orEmpty(),
-        )
-    }
-
-    private fun JmCategoryMeta?.toHistoryCategory(): UserHistoryComicListResponse.ListItem.Category {
-        return UserHistoryComicListResponse.ListItem.Category(
-            id = this?.id(),
-            title = this?.title()
-        )
-    }
-
-    private fun JmCategoryMeta?.toCollectCategory(): UserCollectComicListResponse.ListItem.Category {
-        return UserCollectComicListResponse.ListItem.Category(
-            id = this?.id(),
-            title = this?.title()
-        )
-    }
-
-    private fun JmUserInfo.toLoginResponse(): LoginResponse {
-        return LoginResponse(
-            uid = uid.toIntOrNull() ?: 0,
-            username = username,
-            email = email,
-            photo = avatarUrl,
-            coin = coin.toString(),
-            album_favorites = albumFavorites,
-            level_name = levelName,
-            level = level,
-            nextLevelExp = nextLevelExp.toInt(),
-            exp = currentExp.toInt(),
-            expPercent = expPercent,
-            album_favorites_max = maxAlbumFavorites,
-        )
-    }
-
-    private fun JmDailyCheckInStatus.toSignInDataResponse(): SignInDataResponse {
-        return SignInDataResponse(
-            daily_id = dailyId,
-            three_days_coin = threeDaysCoin,
-            three_days_exp = threeDaysExp,
-            seven_days_coin = sevenDaysCoin,
-            seven_days_exp = sevenDaysExp,
-            event_name = eventName,
-            background_pc = backgroundPc,
-            background_phone = backgroundPhone,
-            currentProgress = currentProgress,
-            record = record.map { week ->
-                week.map { item ->
-                    SignInDataResponse.RecordItem(
-                        date = item.date,
-                        signed = item.signed ?: false,
-                        bonus = item.bonus,
-                    )
-                }
-            }
-        )
-    }
 }

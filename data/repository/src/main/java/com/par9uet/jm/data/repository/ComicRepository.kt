@@ -4,53 +4,49 @@ import com.par9uet.jm.core.model.ComicSearchOrderFilter
 import com.par9uet.jm.core.model.ComicCategory
 import com.par9uet.jm.core.model.CategoryFilter
 import com.par9uet.jm.core.model.CategoryComicPage
-import com.par9uet.jm.data.network.model.CollectComicResponse
-import com.par9uet.jm.data.network.model.ComicDetailResponse
-import com.par9uet.jm.data.network.model.ComicListResponse
-import com.par9uet.jm.data.network.model.ComicPicListResponse
-import com.par9uet.jm.data.network.model.CommentComicResponse
-import com.par9uet.jm.data.network.model.CommentListResponse
-import com.par9uet.jm.data.network.model.HomeSwiperComicListItemResponse
-import com.par9uet.jm.data.network.model.LikeComicResponse
+import com.par9uet.jm.core.model.Comic
+import com.par9uet.jm.core.model.ComicImagePage
+import com.par9uet.jm.core.model.Comment
+import com.par9uet.jm.core.model.HomeComicSwiperItem
+import com.par9uet.jm.core.model.PageData
+import com.par9uet.jm.core.model.WeekData
 import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.data.network.model.WeekRecommendComicResponse
-import com.par9uet.jm.data.network.model.WeekResponse
 
 interface ComicRepository {
     suspend fun getCategories(): NetWorkResult<List<ComicCategory>>
     suspend fun getCategoryComics(page: Int, filter: CategoryFilter): NetWorkResult<CategoryComicPage>
-    suspend fun getComicDetail(id: Int): NetWorkResult<ComicDetailResponse>
-    suspend fun likeComic(id: Int): NetWorkResult<LikeComicResponse>
-    suspend fun collectComic(id: Int): NetWorkResult<CollectComicResponse>
-    suspend fun unCollectComic(id: Int): NetWorkResult<CollectComicResponse>
-    suspend fun getHomeSwiperComicList(): NetWorkResult<List<HomeSwiperComicListItemResponse>>
-    suspend fun getComicPicList(id: Int): NetWorkResult<ComicPicListResponse>
+    suspend fun getComicDetail(id: Int): NetWorkResult<Comic>
+    suspend fun likeComic(id: Int): NetWorkResult<Unit>
+    suspend fun collectComic(id: Int): NetWorkResult<Unit>
+    suspend fun unCollectComic(id: Int): NetWorkResult<Unit>
+    suspend fun getHomeSwiperComicList(): NetWorkResult<List<HomeComicSwiperItem>>
+    suspend fun getComicPicList(id: Int): NetWorkResult<ComicImagePage>
     suspend fun downloadImageBytes(comicId: Int, imageIndex: Int): ByteArray?
     suspend fun getComicList(
         page: Int,
         order: ComicSearchOrderFilter,
         searchContent: String,
-    ): NetWorkResult<ComicListResponse>
+    ): NetWorkResult<PageData<Comic>>
 
-    suspend fun getWeekData(): NetWorkResult<WeekResponse>
+    suspend fun getWeekData(): NetWorkResult<WeekData>
     suspend fun getWeekRecommendComicList(
         page: Int,
         categoryId: String,
         typeId: String,
-    ): NetWorkResult<WeekRecommendComicResponse>
+    ): NetWorkResult<PageData<Comic>>
 
     suspend fun getCommentList(
         page: Int,
         comicId: Int,
-    ): NetWorkResult<CommentListResponse>
+    ): NetWorkResult<PageData<Comment>>
 
     suspend fun comment(
         content: String,
         comicId: Int,
         commentId: Int?
-    ): NetWorkResult<CommentComicResponse>
+    ): NetWorkResult<Unit>
 
-    suspend fun likeComment(commentId: Int): NetWorkResult<CommentComicResponse>
+    suspend fun likeComment(commentId: Int): NetWorkResult<Unit>
 
     suspend fun createFavoriteFolder(name: String): NetWorkResult<Unit>
     suspend fun deleteFavoriteFolder(folderId: String): NetWorkResult<Unit>

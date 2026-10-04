@@ -195,9 +195,8 @@ fun App(
             runCatching { comicRepository.getComicDetail(id) }.getOrNull()
         }
         when (result) {
-            is com.par9uet.jm.data.network.model.NetWorkResult.Success<*> -> {
-                @Suppress("UNCHECKED_CAST")
-                clipboardDetectedComic = (result.data as com.par9uet.jm.data.network.model.ComicDetailResponse).toComic()
+            is com.par9uet.jm.data.network.model.NetWorkResult.Success -> {
+                clipboardDetectedComic = result.data
             }
             else -> {
                 toastManager.showAsync("剪切板检测：漫画编码 ${id} 无效")

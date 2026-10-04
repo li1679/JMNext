@@ -10,9 +10,7 @@ import com.par9uet.jm.core.model.HomeComicSwiperItem
 import com.par9uet.jm.core.model.WeekData
 import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.repository.ComicTagFilter
-import com.par9uet.jm.data.network.model.HomeSwiperComicListItemResponse
 import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.data.network.model.WeekResponse
 import com.par9uet.jm.core.model.CommonUIState
 import com.par9uet.jm.ui.feature.search.SearchComicFilter
 import com.par9uet.jm.ui.feature.search.SearchComicPagingSource
@@ -78,14 +76,12 @@ class ComicViewModel(
                         }
                     }
 
-                    is NetWorkResult.Success<List<HomeSwiperComicListItemResponse>> -> {
+                    is NetWorkResult.Success<List<HomeComicSwiperItem>> -> {
                         homeLoaded = true
                         _homeComicState.update {
                             val previous = it.list.associateBy { item -> item.id }
-                            it.copy(list = data.data.map { item ->
-                                item.toHomeComicSwiperItem().let { fresh ->
-                                    if (fresh.errorMessage != null) fresh.copy(list = previous[fresh.id]?.list.orEmpty()) else fresh
-                                }
+                            it.copy(list = data.data.map { fresh ->
+                                if (fresh.errorMessage != null) fresh.copy(list = previous[fresh.id]?.list.orEmpty()) else fresh
                             })
                         }
                     }
@@ -188,8 +184,8 @@ class ComicViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<WeekResponse> -> {
-                    val d = data.data.toWeekData()
+                is NetWorkResult.Success<WeekData> -> {
+                    val d = data.data
                     _weekDataState.update {
                         it.copy(data = d)
                     }

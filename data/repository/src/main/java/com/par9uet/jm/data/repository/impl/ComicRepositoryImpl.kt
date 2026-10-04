@@ -8,18 +8,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runInterruptible
 import com.par9uet.jm.data.repository.BaseRepository
 import com.par9uet.jm.data.repository.ComicRepository
-import com.par9uet.jm.data.network.model.CollectComicResponse
-import com.par9uet.jm.data.network.model.ComicDetailResponse
-import com.par9uet.jm.data.network.model.ComicDetailSeriesListItemResponse
-import com.par9uet.jm.data.network.model.ComicListResponse
-import com.par9uet.jm.data.network.model.ComicPicListResponse
-import com.par9uet.jm.data.network.model.CommentComicResponse
-import com.par9uet.jm.data.network.model.CommentListResponse
-import com.par9uet.jm.data.network.model.HomeSwiperComicListItemResponse
-import com.par9uet.jm.data.network.model.LikeComicResponse
+import com.par9uet.jm.core.model.Comic
+import com.par9uet.jm.core.model.ComicImagePage
+import com.par9uet.jm.core.model.Comment
+import com.par9uet.jm.core.model.HomeComicSwiperItem
+import com.par9uet.jm.core.model.PageData
+import com.par9uet.jm.core.model.WeekData
+import com.par9uet.jm.data.repository.impl.mapper.toComic
+import com.par9uet.jm.data.repository.impl.mapper.toComicPage
+import com.par9uet.jm.data.repository.impl.mapper.toComment
+import com.par9uet.jm.data.repository.impl.mapper.toEmbeddedOrderBy
+import com.par9uet.jm.data.repository.impl.mapper.toHomeComicSwiperItem
 import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.data.network.model.WeekRecommendComicResponse
-import com.par9uet.jm.data.network.model.WeekResponse
 import com.par9uet.jm.core.common.InitManager
 import com.par9uet.jm.core.common.DEFAULT_SCRAMBLE_ID
 import com.par9uet.jm.core.common.log
@@ -31,19 +31,11 @@ import io.github.jukomu.jmcomic.api.enums.OrderBy
 import io.github.jukomu.jmcomic.api.enums.TimeOption
 import io.github.jukomu.jmcomic.api.enums.VoteType
 import io.github.jukomu.jmcomic.api.model.ForumQuery
-import io.github.jukomu.jmcomic.api.model.JmAlbum
 import io.github.jukomu.jmcomic.api.model.JmAlbumMeta
-import io.github.jukomu.jmcomic.api.model.JmCategoryMeta
-import io.github.jukomu.jmcomic.api.model.JmComment
 import io.github.jukomu.jmcomic.api.model.JmImage
-import io.github.jukomu.jmcomic.api.model.JmSearchPage
-import io.github.jukomu.jmcomic.api.model.JmPromoteCategory
-import io.github.jukomu.jmcomic.api.model.JmWeeklyPicksDetail
 import io.github.jukomu.jmcomic.api.model.SearchQuery
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -82,7 +74,7 @@ class ComicRepositoryImpl(
                 runInterruptible(Dispatchers.IO) { client.search(query) }
             } else embeddedClientManager.getCategories(filter.effectiveSlug, query)
             NetWorkResult.Success(CategoryComicPage(
-                comics = result.toComicListResponse("").toComicList(),
+                comics = result.content().orEmpty().map { it.toComic() },
                 nextPage = if (result.content().isNotEmpty() && page < result.totalPages()) page + 1 else null,
             ))
         } catch (e: CancellationException) {
@@ -92,16 +84,23 @@ class ComicRepositoryImpl(
         }
     }
 
-    companion object {
-        private val imageCache = mutableMapOf<Int, List<JmImage>>()
-        private val cleanHttpClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .build()
-        }
-    }
+     companion object {
+         // 有界 LRU：最多缓存 100 个章节的图片元数据。
+         // accessOrder=true 保证最近访问的条目最后被淘汰，
+         // 避免正在阅读或下载中的章节被频繁置换。
+         private val imageCache: MutableMap<Int, List<JmImage>> =
+             object : LinkedHashMap<Int, List<JmImage>>(128, 0.75f, true) {
+                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, List<JmImage>>): Boolean =
+                     size > 100
+             }
+         private val cleanHttpClient: OkHttpClient by lazy {
+             OkHttpClient.Builder()
+                 .connectTimeout(15, TimeUnit.SECONDS)
+                 .readTimeout(30, TimeUnit.SECONDS)
+                 .followRedirects(true)
+                 .build()
+         }
+     }
 
     private fun fixImageUrl(url: String): String {
         // 库的 buildImageList 会将域名前缀拼接到 filename 前。
@@ -121,48 +120,54 @@ class ComicRepositoryImpl(
             .build()
     }
 
-    override suspend fun getComicDetail(id: Int): NetWorkResult<ComicDetailResponse> {
+    override suspend fun getComicDetail(id: Int): NetWorkResult<Comic> {
         return getComicDetailFromEmbeddedApi(id)
     }
 
-    override suspend fun likeComic(id: Int): NetWorkResult<LikeComicResponse> {
+    override suspend fun likeComic(id: Int): NetWorkResult<Unit> {
         return withContext(Dispatchers.IO) {
             try {
                 withEmbeddedClient { client -> client.toggleAlbumLike(id.toString()) }
-                NetWorkResult.Success(LikeComicResponse(code = 200, msg = "success", status = "ok"))
+                NetWorkResult.Success(Unit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 NetWorkResult.Error("内置 API 点赞失败：${e.message ?: "未知错误"}")
             }
         }
     }
 
-    override suspend fun collectComic(id: Int): NetWorkResult<CollectComicResponse> {
+    override suspend fun collectComic(id: Int): NetWorkResult<Unit> {
         return withContext(Dispatchers.IO) {
             try {
                 withEmbeddedClient { client -> client.toggleAlbumFavorite(id.toString(), "0") }
-                NetWorkResult.Success(CollectComicResponse(msg = "success", status = "ok", type = "collect"))
+                NetWorkResult.Success(Unit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 NetWorkResult.Error("内置 API 收藏失败：${e.message ?: "未知错误"}")
             }
         }
     }
 
-    override suspend fun unCollectComic(id: Int): NetWorkResult<CollectComicResponse> {
+    override suspend fun unCollectComic(id: Int): NetWorkResult<Unit> {
         return withContext(Dispatchers.IO) {
             try {
                 withEmbeddedClient { client -> client.toggleAlbumFavorite(id.toString(), "0") }
-                NetWorkResult.Success(CollectComicResponse(msg = "success", status = "ok", type = "uncollect"))
+                NetWorkResult.Success(Unit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 NetWorkResult.Error("内置 API 取消收藏失败：${e.message ?: "未知错误"}")
             }
         }
     }
 
-    override suspend fun getHomeSwiperComicList(): NetWorkResult<List<HomeSwiperComicListItemResponse>> {
+    override suspend fun getHomeSwiperComicList(): NetWorkResult<List<HomeComicSwiperItem>> {
         return getHomeSwiperComicListFromEmbeddedApi()
     }
 
-    override suspend fun getComicPicList(id: Int): NetWorkResult<ComicPicListResponse> {
+    override suspend fun getComicPicList(id: Int): NetWorkResult<ComicImagePage> {
         return getComicPicListFromEmbeddedApi(id)
     }
 
@@ -170,31 +175,23 @@ class ComicRepositoryImpl(
         page: Int,
         order: ComicSearchOrderFilter,
         searchContent: String,
-    ): NetWorkResult<ComicListResponse> {
+    ): NetWorkResult<PageData<Comic>> {
         return getComicListFromEmbeddedApi(page, order, searchContent)
     }
 
-    override suspend fun getWeekData(): NetWorkResult<WeekResponse> {
+    override suspend fun getWeekData(): NetWorkResult<WeekData> {
         return withContext(Dispatchers.IO) {
                 try {
                     NetWorkResult.Success(withEmbeddedClient { client ->
                         val picks = client.getWeeklyPicksList()
-                        WeekResponse(
-                            categories = picks.categories.map { category ->
-                                WeekResponse.CategoryItem(
-                                    id = category.id(),
-                                    time = category.time(),
-                                    title = category.title()
-                                )
-                            },
-                            type = picks.type.map { type ->
-                                WeekResponse.TypeItem(
-                                    id = type.id(),
-                                    title = type.title()
-                                )
-                            }
+                        WeekData(
+                            categoryList = picks.categories.map { it.id() to it.time() },
+                            typeList = picks.type.map { it.id() to it.title() },
+                            categoryTitles = picks.categories.associate { it.id() to it.title() },
                         )
                     })
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     NetWorkResult.Error("内置 API 获取周刊数据失败：${e.message ?: "未知错误"}")
                 }
@@ -205,7 +202,7 @@ class ComicRepositoryImpl(
         page: Int,
         categoryId: String,
         typeId: String,
-    ): NetWorkResult<WeekRecommendComicResponse> {
+    ): NetWorkResult<PageData<Comic>> {
         return withContext(Dispatchers.IO) {
                 try {
                     // 内置客户端的周刊接口只接受 categoryId，不支持分页，也没有 typeId 维度，
@@ -213,36 +210,18 @@ class ComicRepositoryImpl(
                     // 否则 Paging 会反复拿到同一批数据，列表里出现重复条目。
                     if (page > 1) {
                         return@withContext NetWorkResult.Success(
-                            WeekRecommendComicResponse(total = 0, list = emptyList())
+                            PageData<Comic>(total = 0, list = emptyList())
                         )
                     }
                     NetWorkResult.Success(withEmbeddedClient { client ->
                         val detail = client.getWeeklyPicksDetail(categoryId)
-                        WeekRecommendComicResponse(
+                        PageData(
                             total = detail.list.size,
-                            list = detail.list.map { albumMeta ->
-                                WeekRecommendComicResponse.ListItem(
-                                    id = albumMeta.id(),
-                                    author = albumMeta.authors().joinToString(", "),
-                                    description = albumMeta.description(),
-                                    name = albumMeta.title(),
-                                    image = albumMeta.image() ?: "",
-                                    category = WeekRecommendComicResponse.ListItem.Category(
-                                        id = albumMeta.category()?.id(),
-                                        title = albumMeta.category()?.title()
-                                    ),
-                                    category_sub = WeekRecommendComicResponse.ListItem.Category(
-                                        id = albumMeta.subCategory()?.id(),
-                                        title = albumMeta.subCategory()?.title()
-                                    ),
-                                    liked = false,
-                                    is_favorite = false,
-                                    update_at = 0,
-                                    tags = albumMeta.tags().orEmpty(),
-                                )
-                            }
+                            list = detail.list.map { it.toComic(includeCategoryTags = true) },
                         )
                     })
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     NetWorkResult.Error("内置 API 获取周刊详情失败：${e.message ?: "未知错误"}")
                 }
@@ -252,7 +231,7 @@ class ComicRepositoryImpl(
     override suspend fun getCommentList(
         page: Int,
         comicId: Int
-    ): NetWorkResult<CommentListResponse> {
+    ): NetWorkResult<PageData<Comment>> {
         return withContext(Dispatchers.IO) {
                 try {
                     NetWorkResult.Success(withEmbeddedClient { client ->
@@ -261,11 +240,13 @@ class ComicRepositoryImpl(
                             .page(page)
                             .build()
                         val commentList = client.getComments(query)
-                        CommentListResponse(
-                            list = commentList.list.map { it.toCommentListItem() },
-                            total = commentList.total.toString()
+                        PageData(
+                            list = commentList.list.map { it.toComment() },
+                            total = commentList.total,
                         )
                     })
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     NetWorkResult.Error("内置 API 获取评论列表失败：${e.message ?: "未知错误"}")
                 }
@@ -276,7 +257,7 @@ class ComicRepositoryImpl(
         content: String,
         comicId: Int,
         commentId: Int?
-    ): NetWorkResult<CommentComicResponse> {
+    ): NetWorkResult<Unit> {
         return withContext(Dispatchers.IO) {
                 try {
                     withEmbeddedClient { client ->
@@ -286,28 +267,22 @@ class ComicRepositoryImpl(
                             client.postComment(comicId.toString(), content)
                         }
                     }
-                    NetWorkResult.Success(
-                        CommentComicResponse(
-                            msg = "success",
-                            status = "ok",
-                            aid = comicId,
-                            cid = 0,
-                            spoiler = "0"
-                        )
-                    )
+                    NetWorkResult.Success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     NetWorkResult.Error("内置 API 评论失败：${e.message ?: "未知错误"}")
                 }
         }
     }
 
-    override suspend fun likeComment(commentId: Int): NetWorkResult<CommentComicResponse> {
+    override suspend fun likeComment(commentId: Int): NetWorkResult<Unit> {
         return withContext(Dispatchers.IO) {
             try {
                 withEmbeddedClient { client -> client.voteComment(commentId.toString(), VoteType.UP) }
-                NetWorkResult.Success(
-                    CommentComicResponse(msg = "success", status = "ok", aid = 0, cid = 0, spoiler = "0")
-                )
+                NetWorkResult.Success(Unit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 NetWorkResult.Error("内置 API 点赞评论失败：${e.message ?: "未知错误"}")
             }
@@ -321,6 +296,8 @@ class ComicRepositoryImpl(
                         client.manageFavoriteFolder(FavoriteFolderType.ADD, "0", name, "")
                     }
                     NetWorkResult.Success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logError("ComicRepositoryImpl", "创建收藏夹失败：${e.message}")
                     NetWorkResult.Error("内置API创建收藏夹失败：${e.message ?: "未知错误"}")
@@ -335,6 +312,8 @@ class ComicRepositoryImpl(
                         client.manageFavoriteFolder(FavoriteFolderType.DELETE, folderId, "", "")
                     }
                     NetWorkResult.Success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logError("ComicRepositoryImpl", "删除收藏夹失败：${e.message}")
                     NetWorkResult.Error("内置API删除收藏夹失败：${e.message ?: "未知错误"}")
@@ -349,6 +328,8 @@ class ComicRepositoryImpl(
                         client.manageFavoriteFolder(FavoriteFolderType.EDIT, folderId, newName, "")
                     }
                     NetWorkResult.Success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logError("ComicRepositoryImpl", "重命名收藏夹失败：${e.message}")
                     NetWorkResult.Error("内置API重命名收藏夹失败：${e.message ?: "未知错误"}")
@@ -363,6 +344,8 @@ class ComicRepositoryImpl(
                         client.manageFavoriteFolder(FavoriteFolderType.MOVE, folderId, "", comicId.toString())
                     }
                     NetWorkResult.Success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logError("ComicRepositoryImpl", "移动漫画到收藏夹失败：${e.message}")
                     NetWorkResult.Error("内置API移动漫画到收藏夹失败：${e.message ?: "未知错误"}")
@@ -373,14 +356,16 @@ class ComicRepositoryImpl(
     private suspend fun getEmbeddedClient(): JmApiClient = embeddedClientManager.getClient()
 
     private suspend fun <T> withEmbeddedClient(block: (JmApiClient) -> T): T {
-        return block(getEmbeddedClient())
+        // SDK 请求是阻塞调用；取消协程时向执行线程发送中断。
+        // 底层操作是否能立即退出取决于其对线程中断的支持。
+        val client = getEmbeddedClient()
+        return runInterruptible(Dispatchers.IO) { block(client) }
     }
 
-    private suspend fun getComicDetailFromEmbeddedApi(id: Int): NetWorkResult<ComicDetailResponse> {
+    private suspend fun getComicDetailFromEmbeddedApi(id: Int): NetWorkResult<Comic> {
         return withContext(Dispatchers.IO) {
             try {
-                val client = getEmbeddedClient()
-                NetWorkResult.Success(runInterruptible(Dispatchers.IO) { client.getAlbum(id.toString()).toComicDetailResponse() })
+                NetWorkResult.Success(withEmbeddedClient { client -> client.getAlbum(id.toString()).toComic() })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -389,13 +374,13 @@ class ComicRepositoryImpl(
         }
     }
 
-    private suspend fun getHomeSwiperComicListFromEmbeddedApi(): NetWorkResult<List<HomeSwiperComicListItemResponse>> {
+    private suspend fun getHomeSwiperComicListFromEmbeddedApi(): NetWorkResult<List<HomeComicSwiperItem>> {
         return withContext(Dispatchers.IO) {
             try {
                 val client = getEmbeddedClient()
                 fun section(id: String, title: String, load: () -> List<JmAlbumMeta>) = HomeSectionRequest(id, title) {
-                    val items = runInterruptible(Dispatchers.IO) { load().map { it.toHomeListItem() } }
-                    listOf(HomeSwiperComicListItemResponse(id, title, id, "builtin", "", items))
+                    val items = runInterruptible(Dispatchers.IO) { load().map { it.toComic(useCategoryTags = false) } }
+                    listOf(HomeComicSwiperItem(id, title, items, slug = id, type = "builtin", filterValue = ""))
                 }
                 fun category(id: String, title: String, value: Category) = section(id, title) {
                     client.getCategories(SearchQuery.Builder().category(value).page(1).build()).content().orEmpty()
@@ -405,7 +390,7 @@ class ComicRepositoryImpl(
                 }
                 loadHomeSections(listOf(
                     HomeSectionRequest("promote", "首页推荐") {
-                        runInterruptible(Dispatchers.IO) { client.getPromote().mapNotNull { it.toHomePromoteCategory() } }
+                        runInterruptible(Dispatchers.IO) { client.getPromote().mapNotNull { it.toHomeComicSwiperItem() } }
                     },
                     section("builtin_latest", "最新上架") { client.getLatest(1).content().orEmpty() },
                     ordered("builtin_week_hot", "本周热门", OrderBy.MOST_VIEWED, TimeOption.WEEK),
@@ -430,11 +415,19 @@ class ComicRepositoryImpl(
         }
     }
 
-    private suspend fun getComicPicListFromEmbeddedApi(id: Int): NetWorkResult<ComicPicListResponse> {
+    private suspend fun getComicPicListFromEmbeddedApi(id: Int): NetWorkResult<ComicImagePage> {
         return withContext(Dispatchers.IO) {
             try {
                 withEmbeddedClient { client ->
-                    val photo = runCatching { client.getPhoto(id.toString()) }.getOrNull()
+                    val photo = try {
+                        client.getPhoto(id.toString())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (Thread.currentThread().isInterrupted) throw e
+                        logError("ComicRepositoryImpl", "获取章节详情失败，尝试阅读接口：${e.message}")
+                        null
+                    }
                     val images = photo?.images()?.takeIf { it.isNotEmpty() }
                         ?: client.getComicRead(id.toString()).images().orEmpty()
                     if (images.isEmpty()) {
@@ -444,19 +437,21 @@ class ComicRepositoryImpl(
                             imageCache[id] = images
                         }
                         NetWorkResult.Success(
-                            ComicPicListResponse(
+                            ComicImagePage(
                                 list = images.map { fixImageUrl(it.getDownloadUrl()) },
                                 // 解扰用的 aid 必须是章节自身的 photo id（图片路径 /media/photos/{id}/ 里的那个），
                                 // 不是本子的 albumId；多章本子两者不同，用错会整章错版
-                                __aId = id,
-                                __scrambleId = photo?.scrambleId()?.toIntOrNull()
+                                photoId = id,
+                                scrambleId = photo?.scrambleId()?.toIntOrNull()
                                     ?: images.firstOrNull()?.scrambleId()?.toIntOrNull()
                                     ?: DEFAULT_SCRAMBLE_ID,
-                                __speed = "0"
+                                speed = "0"
                             )
                         )
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 NetWorkResult.Error("内置 API 获取图片列表失败：${e.message ?: "未知错误"}")
             }
@@ -467,17 +462,19 @@ class ComicRepositoryImpl(
         val images = synchronized(imageCache) { imageCache[comicId] }
         val image = images?.getOrNull(imageIndex) ?: return null
         val imageUrl = fixImageUrl(image.getDownloadUrl())
-        return withContext(Dispatchers.IO) {
+        return runInterruptible(Dispatchers.IO) {
             try {
                 log("ComicRepositoryImpl", "下载图片 comicId=$comicId index=$imageIndex URL=$imageUrl")
                 val request = buildImageRequest(imageUrl)
                 cleanHttpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         logError("ComicRepositoryImpl", "下载图片失败 comicId=$comicId index=$imageIndex: HTTP ${response.code} URL=$imageUrl")
-                        return@withContext null
+                        return@runInterruptible null
                     }
                     response.body?.bytes()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logError("ComicRepositoryImpl", "下载图片异常 comicId=$comicId index=$imageIndex: ${e.message} URL=$imageUrl")
                 null
@@ -489,7 +486,7 @@ class ComicRepositoryImpl(
         page: Int,
         order: ComicSearchOrderFilter,
         searchContent: String,
-    ): NetWorkResult<ComicListResponse> {
+    ): NetWorkResult<PageData<Comic>> {
         return withContext(Dispatchers.IO) {
             try {
                 NetWorkResult.Success(withEmbeddedClient { client ->
@@ -498,178 +495,14 @@ class ComicRepositoryImpl(
                         .page(page)
                         .orderBy(order.toEmbeddedOrderBy())
                         .build()
-                    client.search(query).toComicListResponse(searchContent, page)
+                    client.search(query).toComicPage(searchContent, page)
                 })
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 NetWorkResult.Error("内置 API 搜索漫画失败：${e.message ?: "未知错误"}")
             }
         }
     }
 
-    private fun ComicSearchOrderFilter.toEmbeddedOrderBy(): OrderBy {
-        return when (this) {
-            ComicSearchOrderFilter.NEWEST -> OrderBy.LATEST
-            ComicSearchOrderFilter.MOST_COLLECT_COUNT -> OrderBy.MOST_VIEWED
-            ComicSearchOrderFilter.MOST_PIC_COUNT -> OrderBy.MOST_IMAGES
-            ComicSearchOrderFilter.MOST_LIKE_COUNT -> OrderBy.MOST_LIKED
-        }
-    }
-
-    private fun JmAlbum.toComicDetailResponse(): ComicDetailResponse {
-        return ComicDetailResponse(
-            id = id().toIntOrNull() ?: 0,
-            name = title().orEmpty(),
-            description = description().orEmpty(),
-            author = authors().orEmpty(),
-            total_views = views().toDisplayCount(),
-            likes = likes().toDisplayCount(),
-            comment_total = commentCount(),
-            tags = tags().orEmpty(),
-            actors = actors().orEmpty(),
-            works = works().orEmpty(),
-            is_favorite = isFavorite,
-            liked = liked(),
-            series = photoMetas().orEmpty().map {
-                ComicDetailSeriesListItemResponse(
-                    id = it.id().orEmpty(),
-                    name = it.title().orEmpty(),
-                    sort = it.sortOrder().toString()
-                )
-            },
-            series_id = seriesId().orEmpty(),
-            price = price().orEmpty(),
-            purchased = purchased().equals("true", ignoreCase = true)
-        )
-    }
-
-    private fun JmSearchPage.toComicListResponse(searchContent: String, page: Int = 1): ComicListResponse {
-        return ComicListResponse(
-            search_query = searchContent,
-            total = totalItems().toString(),
-            redirect_aid = null,
-            content = content().orEmpty().map { it.toContentListItem() },
-            nextPage = if (content().isNotEmpty() && page < totalPages()) page + 1 else null,
-        )
-    }
-
-    private fun JmAlbumMeta.toContentListItem(): ComicListResponse.ContentListItem {
-        return ComicListResponse.ContentListItem(
-            id = id().orEmpty(),
-            author = authors().orEmpty().firstOrNull().orEmpty(),
-            description = description(),
-            name = title().orEmpty(),
-            image = image().orEmpty(),
-            category = category().toContentCategory(),
-            category_sub = subCategory().toContentCategory(),
-            liked = false,
-            is_favorite = false,
-            update_at = 0,
-            tags = tags().orEmpty(),
-        )
-    }
-
-    private fun JmAlbumMeta.toHomeListItem(): HomeSwiperComicListItemResponse.ListItem {
-        return HomeSwiperComicListItemResponse.ListItem(
-            id = id().orEmpty(),
-            author = authors().orEmpty().firstOrNull().orEmpty(),
-            description = description(),
-            name = title().orEmpty(),
-            image = image().orEmpty(),
-            category = category().toHomeCategory(),
-            category_sub = subCategory().toHomeCategory(),
-            liked = false,
-            is_favorite = false,
-            update_at = 0,
-            tags = tags().orEmpty(),
-        )
-    }
-
-    private fun JmPromoteCategory.toHomePromoteCategory(): HomeSwiperComicListItemResponse? {
-        val items = content().mapNotNull { raw ->
-            val id = (raw["id"] ?: raw["album_id"]).toIntOrNull() ?: return@mapNotNull null
-            val name = (raw["name"] ?: raw["title"] ?: "").toString().trim()
-            if (name.isBlank()) return@mapNotNull null
-            val author = when (val value = raw["author"] ?: raw["authors"]) {
-                is Iterable<*> -> value.joinToString(", ") { it?.toString().orEmpty() }.trim()
-                else -> value?.toString().orEmpty().trim()
-            }
-            val description = raw["description"]?.toString()
-            val image = (raw["image"] ?: raw["cover"] ?: "").toString()
-            HomeSwiperComicListItemResponse.ListItem(
-                id = id.toString(),
-                author = author,
-                description = description,
-                name = name,
-                image = image,
-                category = HomeSwiperComicListItemResponse.ListItem.Category(null, null),
-                category_sub = HomeSwiperComicListItemResponse.ListItem.Category(null, null),
-                liked = false,
-                is_favorite = false,
-                update_at = 0,
-            )
-        }
-        if (items.isEmpty()) return null
-        return HomeSwiperComicListItemResponse(
-            id = "promote_${id.ifBlank { title }}",
-            title = title.ifBlank { "首页推荐" },
-            slug = slug,
-            type = type,
-            filter_val = filterVal,
-            content = items,
-        )
-    }
-
-    private fun Any?.toIntOrNull(): Int? = when (this) {
-        is Number -> toInt()
-        else -> toString().trim().toDoubleOrNull()?.toInt()
-    }
-
-    private fun JmCategoryMeta?.toContentCategory(): ComicListResponse.ContentListItem.Category {
-        return ComicListResponse.ContentListItem.Category(
-            id = this?.id(),
-            title = this?.title()
-        )
-    }
-
-    private fun JmCategoryMeta?.toHomeCategory(): HomeSwiperComicListItemResponse.ListItem.Category {
-        return HomeSwiperComicListItemResponse.ListItem.Category(
-            id = this?.id(),
-            title = this?.title()
-        )
-    }
-
-    private fun JmComment.toCommentListItem(): CommentListResponse.ListItem {
-        return CommentListResponse.ListItem(
-            AID = null,
-            BID = commentId(),
-            CID = commentId(),
-            UID = userId(),
-            username = username(),
-            nickname = nickname(),
-            likes = likes.toString(),
-            gender = gender(),
-            update_at = updateAt(),
-            addtime = postDate(),
-            parent_CID = parentCommentId(),
-            name = nickname(),
-            content = content(),
-            photo = photo() ?: "",
-            spoiler = if (spoiler()) "1" else "0",
-            replys = replys().orEmpty().map { it.toCommentListItem() }
-        )
-    }
-
-    private fun String?.toDisplayCount(): Int {
-        val text = this?.trim().orEmpty()
-        if (text.isBlank()) return 0
-        val multiplier = when {
-            text.endsWith("K", ignoreCase = true) -> 1_000
-            text.endsWith("M", ignoreCase = true) -> 1_000_000
-            else -> 1
-        }
-        val numeric = if (multiplier == 1) text else text.dropLast(1)
-        return (numeric.toDoubleOrNull()?.times(multiplier)
-            ?: text.filter(Char::isDigit).toDoubleOrNull()
-            ?: 0.0).toInt()
-    }
 }

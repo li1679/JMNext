@@ -5,4 +5,7 @@ data class HomeComicSwiperItem(
     val title: String,
     val list: List<Comic>,
     val errorMessage: String? = null,
+    val slug: String? = null,
+    val type: String? = null,
+    val filterValue: String? = null,
 )

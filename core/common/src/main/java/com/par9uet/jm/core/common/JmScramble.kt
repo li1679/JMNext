@@ -27,6 +27,8 @@ fun calculateScrambleSeed(aid: Int, scrambleId: Int, pageStr: String): Int {
     if (aid < SCRAMBLE_268850) return 10
 
     val modulus = if (aid < SCRAMBLE_421926) 10 else 8
-    val keyMd5 = md5("$aid$pageStr")
-    return (keyMd5.last().code % modulus) * 2 + 2
+    // 公式用的是小写十六进制字符的码值，只需摘要最后四位。
+    val lastNibble = md5Digest("$aid$pageStr").last().toInt() and 0x0f
+    val lastHexChar = "0123456789abcdef"[lastNibble]
+    return (lastHexChar.code % modulus) * 2 + 2
 }

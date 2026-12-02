@@ -80,11 +80,16 @@ class JmScrambleTest {
     }
 
     @Test
-    fun 与官方实现的已知取值一致() {
-        // 依据 md5("<aid><filename>") 末位字符的码值手工推算，作为回归基准
-        val aid = 500000
-        val page = "00001"
-        val expected = (md5("$aid$page").last().code % 8) * 2 + 2
-        assertEquals(expected, calculateScrambleSeed(aid, 220980, page))
+    fun 两种取模都与完整十六进制摘要一致() {
+        for ((aid, modulus) in listOf(268850 to 10, 421926 to 8)) {
+            val seen = mutableSetOf<Char>()
+            for (index in 0 until 256) {
+                val page = "页_$index"
+                val lastHex = md5("$aid$page").last()
+                seen += lastHex
+                assertEquals((lastHex.code % modulus) * 2 + 2, calculateScrambleSeed(aid, 220980, page))
+            }
+            assertEquals(16, seen.size)
+        }
     }
 }

@@ -251,7 +251,7 @@ class DownloadComicWorker(
         )
         try {
             withDownloadTimeout(DOWNLOAD_PAGE_TIMEOUT_MS) {
-                imageState.decode(appContext)
+                imageState.decode(appContext, writeReadingCache = false)
             }
         } catch (e: CancellationException) {
             imageState.release()

@@ -14,3 +14,8 @@
 # WorkManager 按类名反射实例化 Worker
 -keep class * extends androidx.work.ListenableWorker { *; }
 -dontwarn androidx.work.**
+
+# Rust 的 JNI 导出符号依赖类名和方法名。
+-keepclasseswithmembernames class com.par9uet.jm.domain.image.NativeStrips {
+    native int nativeCopy(android.graphics.Bitmap, android.graphics.Bitmap, int, boolean);
+}

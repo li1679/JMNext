@@ -100,11 +100,11 @@ class ComicPicImageState(
         }
     }
 
-    suspend fun decode(context: Context) {
+    suspend fun decode(context: Context, writeReadingCache: Boolean = true) {
         val generation = beginDecode()
         withContext(Dispatchers.Default) {
             try {
-                decodeImage(context, generation)
+                decodeImage(context, generation, writeReadingCache)
             } catch (e: CancellationException) {
                 // 快速翻页时，上一批预加载会被成批取消，这是正常流程而非故障。
                 // 必须原样抛出：捕获它等于吞掉协程的取消信号，
@@ -123,17 +123,15 @@ class ComicPicImageState(
         }
     }
 
-    private suspend fun decodeImage(context: Context, generation: Long) {
+    private suspend fun decodeImage(context: Context, generation: Long, writeReadingCache: Boolean) {
         val cacheDir = getCommonPicDecodeCacheDir(context, comicId)
-        if (!cacheDir.exists()) {
-            cacheDir.mkdirs()
-        }
         val page = extractPageFromUrl()
         // GIF 与服务端标记 speed=1 的图不做解扰，其余由 aid/scrambleId 决定分块数
         val seed = if (isGif() || __speed == "1") 0 else calculateSeed(page)
         // 缓存文件名必须带上分块数指纹：解扰参数变化时旧缓存要自动失效，
         // 否则一次错误解码的结果会被当作成品长期复用，表现为「同一本有时错版」。
         val cacheFile = File(cacheDir, "${page}_s$seed.webp")
+        val cacheToWrite = cacheFile.takeIf { writeReadingCache }
 
         if (cacheFile.exists()) {
             var decodedBitmap: Bitmap? = null
@@ -179,7 +177,7 @@ class ComicPicImageState(
                 val bitmap = drawable.toBitmap()
                 val owns = drawable !is BitmapDrawable || drawable.bitmap !== bitmap
                 currentCoroutineContext().ensureActive()
-                val processed = processBitmap(bitmap, seed, cacheFile, ownsOriginal = owns)
+                val processed = processBitmap(bitmap, seed, cacheToWrite, ownsOriginal = owns)
                 val published = publishIfCurrent(generation, processed)
                 recycleUnpublishedSuccess(processed, published, seed != 0 || owns)
             }
@@ -204,7 +202,7 @@ class ComicPicImageState(
                             val processed = processBitmap(
                                 originalBitmap,
                                 seed,
-                                cacheFile,
+                                cacheToWrite,
                                 ownsOriginal = true
                             )
                             currentCoroutineContext().ensureActive()
@@ -236,7 +234,7 @@ class ComicPicImageState(
     private suspend fun processBitmap(
         originalBitmap: Bitmap,
         seed: Int,
-        cacheFile: File,
+        cacheToWrite: File?,
         ownsOriginal: Boolean
     ): ImageResultState {
         var finalBitmap: Bitmap? = null
@@ -256,10 +254,10 @@ class ComicPicImageState(
                 }
             }
             finalBitmap = processedBitmap
-            saveBitmapAsWebp(processedBitmap, cacheFile)
+            currentCoroutineContext().ensureActive()
+            if (cacheToWrite != null) saveBitmapAsWebp(processedBitmap, cacheToWrite)
             ImageResultState.Success(processedBitmap.asImageBitmap(), aspectRatio)
         } catch (e: CancellationException) {
-            cacheFile.delete()
             recycleOwnedBitmaps(
                 originalBitmap = originalBitmap,
                 ownsOriginal = ownsOriginal,
@@ -268,7 +266,6 @@ class ComicPicImageState(
             )
             throw e
         } catch (e: OutOfMemoryError) {
-            cacheFile.delete()
             recycleOwnedBitmaps(
                 originalBitmap = originalBitmap,
                 ownsOriginal = ownsOriginal,
@@ -278,7 +275,6 @@ class ComicPicImageState(
             logError("ComicPicImage", "图片处理内存不足: ${e.message}")
             ImageResultState.Failure("内存不足")
         } catch (e: Exception) {
-            cacheFile.delete()
             recycleOwnedBitmaps(
                 originalBitmap = originalBitmap,
                 ownsOriginal = ownsOriginal,
@@ -332,6 +328,12 @@ class ComicPicImageState(
         val decodedBitmap = createBitmap(naturalWidth, naturalHeight)
         var completed = false
         try {
+            currentCoroutineContext().ensureActive()
+            if (NativeStrips.copy(originalBitmap, decodedBitmap, seed)) {
+                currentCoroutineContext().ensureActive()
+                completed = true
+                return decodedBitmap
+            }
             val canvas = Canvas(decodedBitmap.asImageBitmap())
             val paint = Paint().apply {
                 this.isAntiAlias = false
@@ -383,8 +385,17 @@ class ComicPicImageState(
 
     private suspend fun saveBitmapAsWebp(bitmap: Bitmap, file: File) {
         withContext(Dispatchers.IO) {
-            FileOutputStream(file).use { out ->
-                bitmap.compressWebpCompat(WEBP_QUALITY_CACHE, out)
+            val dir = requireNotNull(file.parentFile)
+            check(dir.isDirectory || dir.mkdirs() || dir.isDirectory) { "无法创建阅读缓存目录" }
+            val temp = File.createTempFile("page-", ".tmp", dir)
+            try {
+                FileOutputStream(temp).use { out ->
+                    check(bitmap.compressWebpCompat(WEBP_QUALITY_CACHE, out)) { "阅读缓存编码失败" }
+                }
+                currentCoroutineContext().ensureActive()
+                check(temp.renameTo(file)) { "阅读缓存写入失败" }
+            } finally {
+                temp.delete()
             }
         }
     }

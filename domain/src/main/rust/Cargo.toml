@@ -1,6 +1,6 @@
 [package]
 name = "jm_core"
-version = "2.4.0"
+version = "2.4.1"
 edition = "2021"
 publish = false
 license = "GPL-3.0-only"

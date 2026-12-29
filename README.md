@@ -23,7 +23,7 @@ rustup target add aarch64-linux-android
 .\gradlew.bat :app:assembleRelease
 ```
 
-Gradle 和 cargo-ndk 共用 `gradle.properties` 中的 `jm.phoneAbi=arm64-v8a`，只构建这一种架构。输出位于 `app/build/outputs/apk/release/`，文件名为 `jmnext_v2.4.0_release_arm64-v8a.apk`，并同步到工程根目录的 `../../JMNext-APK/`。包名为 com.jmnext.reader，覆盖安装要求签名一致。本地 Release 沿用项目的本机调试签名配置。
+Gradle 和 cargo-ndk 共用 `gradle.properties` 中的 `jm.phoneAbi=arm64-v8a`，只构建这一种架构。输出位于 `app/build/outputs/apk/release/`，文件名为 `jmnext_v2.4.1_release_arm64-v8a.apk`，并同步到工程根目录的 `../../JMNext-APK/`。包名为 com.jmnext.reader，覆盖安装要求签名一致。本地 Release 沿用项目的本机调试签名配置。
 
 ## 工程入口
 
@@ -36,7 +36,7 @@ Gradle 和 cargo-ndk 共用 `gradle.properties` 中的 `jm.phoneAbi=arm64-v8a`�
 | [设计系统](core/designsystem/src/main/java/com/par9uet/jm/core/designsystem/) | 配色、玻璃材质、动效策略、通用选择器 |
 | [页面](app/src/main/java/com/par9uet/jm/ui/feature/) | 导航与用户操作，使用 StateFlow 和 Paging 3 |
 
-从同签名的 2.0～2.3 升级时直接覆盖安装。下载队列继续使用 `databases/app_database` 中原有的下载表和文件路径，不要先卸载应用。阅读器可以直接使用旧版已还原的 WebP 缓存；新在线静态页缓存原始压缩数据，读取时按原尺寸还原。清理离线漫画时，如果原下载位置不可用，请先恢复存储设备。WorkManager 仍负责 Android 系统调度。
+从同签名的 2.0～2.4.0 升级时直接覆盖安装。下载队列继续使用 `databases/app_database` 中原有的下载表和文件路径，不要先卸载应用。阅读器可以直接使用旧版已还原的 WebP 缓存；新在线静态页缓存原始压缩数据，读取时按原尺寸还原。清理离线漫画时，如果原下载位置不可用，请先恢复存储设备。WorkManager 仍负责 Android 系统调度。
 
 ## 来源与许可
 

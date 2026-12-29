@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 anyhow = "1"
 bytes = "1"
 futures-util = "0.3"
-jm-source = { path = "source", default-features = false }
+jm-source = { git = "https://github.com/li1679/JMComic-API-Rust.git", tag = "v0.2.0", default-features = false }
 jni = { version = "0.21", default-features = false }
 percent-encoding = "2"
 regex = "1"

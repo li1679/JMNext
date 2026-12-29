@@ -1,6 +1,6 @@
 # JMNext
 
-适用于 Android 8.0 及以上 ARM64 手机的原生漫画阅读器。2.4 使用内置 Rust 核心管理内容、账号、阅读和下载，界面采用 Jetpack Compose 和 Material 3。
+适用于 Android 8.0 及以上 ARM64 手机的原生漫画阅读器。JMNext 使用 [JMComic-API-Rust](https://github.com/li1679/JMComic-API-Rust) 获取内容和账号数据，由本地 Rust 核心管理阅读与下载，界面采用 Jetpack Compose 和 Material 3。
 
 ## 使用
 
@@ -12,6 +12,8 @@
 - 检查更新时优先选与手机架构匹配的 Release APK，没有匹配分包时选通用包。下载完成后由用户确认安装。
 
 ## 构建
+
+数据源固定为 [jm-source v0.2.0](https://github.com/li1679/JMComic-API-Rust/tree/v0.2.0)。首次构建需要联网，Cargo 会按[锁文件](domain/src/main/rust/Cargo.lock)从 GitHub 获取指定提交，无需手动下载数据源或初始化子模块。依赖缓存齐全后，Gradle 可加 `--offline` 离线构建。
 
 需要 JDK 21、Android SDK 36、NDK 28.2.13676358、Rust stable 和 cargo-ndk。在 Windows PowerShell 中：
 
@@ -27,7 +29,8 @@ Gradle 和 cargo-ndk 共用 `gradle.properties` 中的 `jm.phoneAbi=arm64-v8a`�
 
 | 路径 | 职责 |
 | --- | --- |
-| [Rust 核心](domain/src/main/rust/README.md) | 会话与线路、内容请求、搜索和收藏索引、媒体传输、阅读窗口、下载数据库、断点清单、缓存与更新包 |
+| [独立 Rust 数据源](https://github.com/li1679/JMComic-API-Rust/tree/v0.2.0) | 线路、会话、站点接口、章节元数据与图片传输 |
+| [JMNext Rust 核心](domain/src/main/rust/README.md) | 数据源接入与版本升级、搜索和收藏索引、阅读窗口、下载数据库、断点清单、缓存与更新包 |
 | [Android 仓库](data/repository/src/main/java/com/par9uet/jm/data/) | 可取消的异步 JNI、类型映射、队列变更通知、加密会话保存 |
 | [Android 服务](domain/src/main/java/com/par9uet/jm/domain/) | Bitmap、Coil、WorkManager、系统通知、文件授权、PDF 绘制、安装器与备份保护 |
 | [设计系统](core/designsystem/src/main/java/com/par9uet/jm/core/designsystem/) | 配色、玻璃材质、动效策略、通用选择器 |
@@ -37,6 +40,6 @@ Gradle 和 cargo-ndk 共用 `gradle.properties` 中的 `jm.phoneAbi=arm64-v8a`�
 
 ## 来源与许可
 
-客户端基于 [jm-mobile](https://github.com/Dedicatus546/jm-mobile) 修改；内置 Rust 数据源参考 [JMComic-Api-Java](https://github.com/jukomu/JMComic-Api-Java) 和 [JMComic-Crawler-Python](https://github.com/hect0x7/JMComic-Crawler-Python)。见 [许可](LICENSE) 与 [第三方声明](domain/src/main/rust/source/THIRD_PARTY_LICENSES)。玻璃材质的设计参考 [Liquid Glass Design Spec](https://github.com/Duoasa/Liquid-Glass-Design-Spec)，在 Compose 中独立实现。
+客户端基于 [jm-mobile](https://github.com/Dedicatus546/jm-mobile) 修改；[Rust 数据源](https://github.com/li1679/JMComic-API-Rust) 参考 [JMComic-Api-Java](https://github.com/jukomu/JMComic-Api-Java) 和 [JMComic-Crawler-Python](https://github.com/hect0x7/JMComic-Crawler-Python)。见 [许可](LICENSE) 与 [第三方声明](domain/src/main/rust/THIRD_PARTY_LICENSES)。玻璃材质的设计参考 [Liquid Glass Design Spec](https://github.com/Duoasa/Liquid-Glass-Design-Spec)，在 Compose 中独立实现。
 
 客户端不提供漫画内容资源。请遵守所在地区法律法规。

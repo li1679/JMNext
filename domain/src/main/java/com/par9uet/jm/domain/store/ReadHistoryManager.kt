@@ -1,101 +1,111 @@
 package com.par9uet.jm.domain.store
 
-import com.par9uet.jm.core.model.Comic
+import com.par9uet.jm.core.common.ToastManager
+import com.par9uet.jm.core.common.logError
+import com.par9uet.jm.data.storage.ReadingTarget
+import com.par9uet.jm.data.repository.nativecore.NativeCore
+import com.par9uet.jm.data.repository.nativecore.NativeCore.ReadingPosition
 import com.par9uet.jm.data.storage.ComicReadHistory
 import com.par9uet.jm.data.storage.ReadHistoryStorage
-import com.par9uet.jm.core.common.AppInitTask
-import com.par9uet.jm.core.common.AppTaskInfo
-import com.par9uet.jm.core.common.log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
+/** Screens query only the albums they display, never the entire SQLite history.
+ * The writer coalesces jumps within a chapter but retains every newly opened chapter. */
 class ReadHistoryManager(
-    private val readHistoryStorage: ReadHistoryStorage
-) : AppInitTask {
-    private val _readHistoryState = MutableStateFlow<Map<Int, ComicReadHistory>>(emptyMap())
-    val readHistoryState = _readHistoryState.asStateFlow()
+    private val legacy: ReadHistoryStorage,
+    private val scope: CoroutineScope,
+    private val toast: ToastManager,
+) {
+    private val gate = Mutex()
+    private val revision = MutableStateFlow(0L)
+    private val wake by lazy {
+        val channel = Channel<Unit>(Channel.CONFLATED)
+        scope.launch(Dispatchers.IO) { for (signal in channel) access(Unit) { Unit } }
+        channel
+    }
+    private val pending = linkedMapOf<Pair<Int, Int>, ReadingPosition>()
+    private var prepared = false
 
-    fun historyKey(comic: Comic?, fallbackId: Int): Int {
-        return comic?.seriesId
-            ?.toIntOrNull()
-            ?.takeIf { it > 0 }
-            ?: comic?.id
-            ?: fallbackId
+    private suspend fun flush() {
+        if (!prepared) {
+            val old = legacy.get()
+            NativeCore.importHistory(old)
+            if (old.isNotEmpty()) legacy.remove()
+            prepared = true
+        }
+        val batch = synchronized(pending) { pending.values.toList() }
+        if (batch.isEmpty()) return
+        NativeCore.saveProgress(batch)
+        synchronized(pending) {
+            for (entry in batch) {
+                val key = entry.album to entry.chapter
+                if (pending[key] === entry) pending.remove(key)
+            }
+        }
+        revision.value++
     }
 
-    fun markRead(comic: Comic?, chapterId: Int): Int {
-        return markRead(historyKey(comic, chapterId), chapterId)
-    }
-
-    fun markRead(comicKey: Int, chapterId: Int): Int {
-        val current = _readHistoryState.value.toMutableMap()
-        val old = current[comicKey]
-        val readIds = (old?.readChapterIds.orEmpty() + chapterId).distinct()
-        current[comicKey] = ComicReadHistory(
-            lastChapterId = chapterId,
-            readChapterIds = readIds,
-            lastPageIndex = old?.lastPageIndex ?: 0,
-            lastChapterPageCount = old?.lastChapterPageCount ?: 0,
-        )
-        _readHistoryState.update { current }
-        readHistoryStorage.set(current)
-        return comicKey
+    // A reader waiting for resume also flushes any last-page handoff from a
+    // previous screen. Cancellation may skip a query, never half a commit.
+    private suspend fun <T> access(onFailure: T, read: suspend () -> T): T = withContext(Dispatchers.IO) {
+        try {
+            gate.withLock {
+                withContext(NonCancellable) { flush() }
+                read()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logError("阅读进度", e.message ?: "读写失败")
+            toast.showAsync("无法读写本地阅读进度")
+            onFailure
+        }
     }
 
     fun saveReadProgress(comicKey: Int, chapterId: Int, pageIndex: Int, pageCount: Int) {
-        val current = _readHistoryState.value.toMutableMap()
-        val old = current[comicKey]
-        val readIds = (old?.readChapterIds.orEmpty() + chapterId).distinct()
-        current[comicKey] = ComicReadHistory(
-            lastChapterId = chapterId,
-            readChapterIds = readIds,
-            lastPageIndex = pageIndex,
-            lastChapterPageCount = pageCount,
-        )
-        _readHistoryState.update { current }
-        readHistoryStorage.set(current)
-    }
-
-    fun readChapterIds(
-        comicKey: Int,
-        history: Map<Int, ComicReadHistory> = _readHistoryState.value
-    ): Set<Int> {
-        return history[comicKey]?.readChapterIds.orEmpty().toSet()
-    }
-
-    fun lastReadChapterId(
-        comic: Comic,
-        history: Map<Int, ComicReadHistory> = _readHistoryState.value
-    ): Int? {
-        val lastId = history[historyKey(comic, comic.id)]?.lastChapterId?.takeIf { it > 0 }
-        if (lastId == null || comic.comicChapterList.isEmpty()) {
-            return lastId
+        if (comicKey <= 0 || chapterId <= 0 || pageCount <= 0) return
+        val key = comicKey to chapterId
+        synchronized(pending) {
+            pending.remove(key)
+            pending[key] = ReadingPosition(comicKey, chapterId, pageIndex, pageCount, System.currentTimeMillis())
         }
-        return lastId.takeIf { id -> comic.comicChapterList.any { it.id == id } }
+        wake.trySend(Unit)
     }
 
-    fun lastReadPageIndex(
-        comicKey: Int,
-        chapterId: Int,
-        history: Map<Int, ComicReadHistory> = _readHistoryState.value
-    ): Int {
-        val entry = history[comicKey] ?: return 0
-        if (entry.lastChapterId != chapterId) return 0
-        if (entry.lastChapterPageCount <= 0) return 0
-        return entry.lastPageIndex.coerceIn(0, entry.lastChapterPageCount - 1)
+    // A real first page is 0. Only a failed lookup returns null, which must
+    // never be written back as a new reading position on entry or exit.
+    suspend fun resumePage(album: Int, chapter: Int, pages: Int): Int? =
+        access<Int?>(null) { NativeCore.resumePage(album, chapter, pages) }
+
+    /** Resolve a tap after pending saves, even if the screen's first emission is still in flight. */
+    suspend fun target(album: Int, chapters: List<Int>, opened: Boolean = false): ReadingTarget? =
+        if (album <= 0) null else access<ReadingTarget?>(null) { NativeCore.readingTarget(album, chapters, opened) }
+
+    fun observeTarget(album: Int, chapters: List<Int>, opened: Boolean = false) =
+        revision.map { target(album, chapters, opened) }.distinctUntilChanged()
+
+    fun observe(albums: List<Int>, opened: Boolean = false) =
+        revision.map {
+            if (albums.isEmpty()) emptyMap()
+            else access(emptyMap<Int, ComicReadHistory>()) { NativeCore.history(albums, opened) }
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    fun observeAlbum(id: Int, opened: Boolean = false) =
+        observe(if (id > 0) listOf(id) else emptyList(), opened).map { it[id] }
+
+    fun retryPending() {
+        if (synchronized(pending) { pending.isNotEmpty() }) wake.trySend(Unit)
     }
-
-    override suspend fun init() {
-        log("加载阅读历史")
-        _readHistoryState.update { readHistoryStorage.get() }
-        log("阅读历史已加载")
-    }
-
-    private val appTaskInfo = AppTaskInfo(
-        taskName = "加载阅读历史",
-        sort = 5,
-    )
-
-    override fun getAppTaskInfo(): AppTaskInfo = appTaskInfo
 }

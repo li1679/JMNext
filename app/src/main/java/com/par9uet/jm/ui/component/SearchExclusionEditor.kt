@@ -1,6 +1,7 @@
 package com.par9uet.jm.ui.component
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.par9uet.jm.core.model.BlockedTagTemplate
@@ -51,6 +53,13 @@ fun SearchExclusionEditor(
     modifier: Modifier = Modifier,
 ) {
     var inputText by remember { mutableStateOf("") }
+    fun commit() {
+        val tag = inputText.trim()
+        if (tag.isNotEmpty()) {
+            onAddTag(tag)
+            inputText = ""
+        }
+    }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -64,32 +73,6 @@ fun SearchExclusionEditor(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "隐藏排除",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "仅用于本次搜索，不显示在结果标题里",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                TextButton(
-                    enabled = excludedTags.isNotEmpty(),
-                    onClick = onClearTags
-                ) {
-                    Text("清空")
-                }
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -107,6 +90,8 @@ fun SearchExclusionEditor(
                         )
                     },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { commit() }),
                     shape = RoundedCornerShape(14.dp),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -120,15 +105,7 @@ fun SearchExclusionEditor(
                         }
                     }
                 )
-                IconButton(
-                    onClick = {
-                        val tag = inputText.trim()
-                        if (tag.isNotBlank()) {
-                            onAddTag(tag)
-                            inputText = ""
-                        }
-                    }
-                ) {
+                IconButton(onClick = ::commit, enabled = inputText.isNotBlank()) {
                     Icon(Icons.Rounded.Add, contentDescription = "添加排除标签")
                 }
             }
@@ -142,7 +119,7 @@ fun SearchExclusionEditor(
                     excludedTags.forEach { tag ->
                         InputChip(
                             selected = false,
-                            onClick = {},
+                            onClick = { onRemoveTag(tag) },
                             label = {
                                 Text(
                                     tag,
@@ -158,17 +135,17 @@ fun SearchExclusionEditor(
                                     modifier = Modifier
                                         .padding(start = 2.dp)
                                         .size(16.dp)
-                                        .clickable { onRemoveTag(tag) }
                                 )
                             },
                             shape = RoundedCornerShape(8.dp),
                             colors = InputChipDefaults.inputChipColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                labelColor = MaterialTheme.colorScheme.onErrorContainer,
-                                trailingIconColor = MaterialTheme.colorScheme.onErrorContainer
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                labelColor = MaterialTheme.colorScheme.onSurface,
+                                trailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         )
                     }
+                    TextButton(onClick = onClearTags) { Text("全部清空") }
                 }
             }
 
@@ -188,13 +165,7 @@ fun SearchExclusionEditor(
                 }
             }
 
-            if (templates.isEmpty()) {
-                Text(
-                    text = "暂无模板，可在个人中心添加多个屏蔽组合",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
+            if (templates.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

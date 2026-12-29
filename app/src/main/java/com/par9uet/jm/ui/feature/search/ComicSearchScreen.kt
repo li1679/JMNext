@@ -1,68 +1,85 @@
 package com.par9uet.jm.ui.feature.search
 
-import com.par9uet.jm.navigation.LocalMainNavController
-
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.par9uet.jm.core.model.BlockedTagTemplate
-import com.par9uet.jm.domain.store.HistorySearchManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.par9uet.jm.data.repository.nativecore.searchInput
+import com.par9uet.jm.data.repository.nativecore.SearchInput
+import com.par9uet.jm.core.designsystem.liquid.LocalMotionPolicy
+import com.par9uet.jm.core.designsystem.liquid.jellyPress
+import com.par9uet.jm.core.designsystem.liquid.liquidGlass
+import com.par9uet.jm.core.designsystem.liquid.particleBurst
 import com.par9uet.jm.data.storage.LocalSettingManager
+import com.par9uet.jm.domain.store.HistorySearchManager
+import com.par9uet.jm.navigation.LocalMainNavController
 import com.par9uet.jm.ui.component.ComicSearchHistoryTag
 import com.par9uet.jm.ui.component.SearchExclusionEditor
 import com.par9uet.jm.ui.feature.home.ComicViewModel
-import com.par9uet.jm.core.common.normalizeSearchExcludedTags
-import com.par9uet.jm.core.common.parseSearchSyntax
-import com.par9uet.jm.core.common.searchContentWithoutExcludedTags
-import com.par9uet.jm.core.common.serializeExcludedTags
+import com.par9uet.jm.ui.feature.home.CatalogRefreshEffect
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinActivityViewModel
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ComicSearchScreen(
     initialSearchContent: String = "",
@@ -71,184 +88,152 @@ fun ComicSearchScreen(
     historySearchManager: HistorySearchManager = getKoin().get(),
     localSettingManager: LocalSettingManager = getKoin().get(),
 ) {
-    val mainNavController = LocalMainNavController.current
-    val focusRequester = remember { FocusRequester() }
-    val searchComicFilterState by comicViewModel.searchComicFilterState.collectAsStateWithLifecycle()
-    // 带参数的路由是「从结果页返回编辑」或其它页面带条件跳转，路由参数优先。
-    // 无参数路由则使用 ViewModel 中本次搜索会话的状态；首页入口会在导航前清空它。
-    val hasRouteSearch = initialSearchContent.isNotBlank() || initialExcludedTags.isNotEmpty()
-    val effectiveSearchContent = if (hasRouteSearch) {
-        initialSearchContent
-    } else {
-        searchComicFilterState.searchContent
+    val nav = LocalMainNavController.current
+    val focus = LocalFocusManager.current
+    val requester = remember { FocusRequester() }
+    val filter by comicViewModel.searchComicFilterState.collectAsStateWithLifecycle()
+    val hot by comicViewModel.hotTags.collectAsStateWithLifecycle()
+    val settings by localSettingManager.localSettingState.collectAsStateWithLifecycle()
+    val fromRoute = initialSearchContent.isNotBlank() || initialExcludedTags.isNotEmpty()
+    val content = if (fromRoute) initialSearchContent else filter.searchContent
+    val hidden = if (fromRoute) initialExcludedTags else filter.excludedTags
+    val seed = remember(content, hidden) { searchInput(content, hidden) }
+    val field = key(seed.visible) { rememberTextFieldState(initialText = seed.visible) }
+    var excluded by rememberSaveable(content, hidden) {
+        mutableStateOf(seed.excludes)
     }
-    val effectiveExcludedTags = if (hasRouteSearch) {
-        initialExcludedTags
-    } else {
-        searchComicFilterState.excludedTags
+    var filtersOpen by rememberSaveable { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    var clearPulse by remember { mutableIntStateOf(0) }
+    val query = field.text.toString().trim()
+    val words = key(query, showAll) {
+        remember(historySearchManager, query, showAll) { historySearchManager.suggestions(query, showAll) }
+            .collectAsStateWithLifecycle(initialValue = emptyList()).value
     }
-    val editableInitialContent = remember(effectiveSearchContent) {
-        searchContentWithoutExcludedTags(effectiveSearchContent)
+    val matched = if (query.isNotEmpty()) words else emptyList()
+    val history = if (query.isEmpty()) words else emptyList()
+    // Ordinary words need no synchronous parser call while the IME is composing.
+    val preview = remember(query, excluded) {
+        if (query.any(Char::isDigit)) searchInput(query, excluded) else null
     }
-    val textFieldState = rememberTextFieldState(initialText = editableInitialContent)
-    var excludedTags by remember(effectiveSearchContent, effectiveExcludedTags) {
-        mutableStateOf(
-            normalizeSearchExcludedTags(
-                parseSearchSyntax(effectiveSearchContent).excludes + effectiveExcludedTags
-            )
-        )
-    }
-    val historySearchState by historySearchManager.historySearchState.collectAsStateWithLifecycle()
-    val localSetting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
-    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(rememberTopAppBarState())
+    val direct = preview?.direct
 
-    fun addExcludedTag(tag: String) {
-        excludedTags = normalizeSearchExcludedTags(excludedTags + tag)
-    }
-
-    fun applyTemplate(template: BlockedTagTemplate) {
-        excludedTags = normalizeSearchExcludedTags(excludedTags + template.tagList)
-    }
-
-    fun search(text: String) {
-        val visibleSearchContent = searchContentWithoutExcludedTags(text).trim()
-        val inlineExcludedTags = parseSearchSyntax(text).excludes
-        val finalExcludedTags = normalizeSearchExcludedTags(excludedTags + inlineExcludedTags)
-        if (visibleSearchContent.isBlank()) return
-
-        historySearchManager.addItem(visibleSearchContent)
-        val encodedSearchContent = Uri.encode(visibleSearchContent)
-        val encodedExcludedTags = Uri.encode(serializeExcludedTags(finalExcludedTags))
-        mainNavController.navigate(
-            "comicSearchResult/$encodedSearchContent?excludedTags=$encodedExcludedTags"
-        )
-    }
-
-    fun leaveSearchEditor() {
-        // 只有真正离开编辑页时才清理；从结果页返回编辑页走的是结果页自己的
-        // BackHandler，不会调用这里，因此查询仍可被继续编辑。
+    fun leave() {
         comicViewModel.clearSearchState()
-        mainNavController.popBackStack()
+        nav.popBackStack()
     }
 
-    LaunchedEffect(editableInitialContent) {
-        if (textFieldState.text.toString() != editableInitialContent) {
-            textFieldState.edit { replace(0, length, editableInitialContent) }
+    fun perform(syntax: SearchInput) {
+        val visible = syntax.visible
+        if (visible.isBlank()) return
+        focus.clearFocus()
+        historySearchManager.addItem(visible)
+        nav.navigate("comicSearchResult/${Uri.encode(visible)}?excludedTags=${Uri.encode(syntax.encoded)}") {
+            launchSingleTop = true
         }
-        focusRequester.requestFocus()
     }
 
-    BackHandler(onBack = ::leaveSearchEditor)
+    fun openId(id: Int) {
+        focus.clearFocus()
+        historySearchManager.addItem("JM$id")
+        nav.navigate("comicDetail/$id") { launchSingleTop = true }
+    }
 
-    Scaffold(
-        modifier = Modifier.fillMaxWidth(),
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                navigationIcon = {
-                    IconButton(onClick = { leaveSearchEditor() }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                title = { Text("搜索") },
-                scrollBehavior = scrollBehavior
-            )
-        }
-    ) { paddingValues ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(paddingValues),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
-                SearchInputCard(
-                    textFieldState = textFieldState,
-                    focusRequester = focusRequester,
-                    onSearch = { search(textFieldState.text.toString()) }
-                )
-            }
-            item {
-                SearchExclusionEditor(
-                    excludedTags = excludedTags,
-                    templates = localSetting.blockedTagTemplateList,
-                    onAddTag = { addExcludedTag(it) },
-                    onRemoveTag = { tag ->
-                        excludedTags = excludedTags.filterNot { it.equals(tag, ignoreCase = true) }
-                    },
-                    onClearTags = {
-                        excludedTags = emptyList()
-                    },
-                    onApplyTemplate = { applyTemplate(it) },
-                    onOpenTemplateSettings = {
-                        mainNavController.navigate("blockedTags")
-                    },
-                )
-            }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "搜索历史",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (historySearchState.isNotEmpty()) {
-                        TextButton(onClick = { historySearchManager.clear() }) {
-                            Icon(
-                                Icons.Rounded.DeleteSweep,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.size(4.dp))
-                            Text("清空")
+    fun submit(syntax: SearchInput) {
+        syntax.direct?.let(::openId) ?: perform(syntax)
+    }
+
+    fun search(raw: String) = submit(searchInput(raw, excluded))
+
+    CatalogRefreshEffect(comicViewModel::ensureHotTags)
+    LaunchedEffect(field) { requester.requestFocus() }
+    BackHandler(onBack = ::leave)
+    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 820.dp).fillMaxSize()) {
+            SearchBar(field, requester, ::leave) { submit(preview ?: searchInput(query, excluded)) }
+            LazyColumn(
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                direct?.let { id ->
+                    item(key = "direct") {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { openId(id) }.heightIn(min = 50.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("打开 JM$id", Modifier.weight(1f), color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.titleMedium)
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, "查看作品")
                         }
                     }
                 }
-            }
-            if (historySearchState.isEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        ),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                    ) {
-                        Text(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(28.dp),
-                            text = "暂无搜索历史",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                item {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        historySearchState.forEach { tag ->
-                            ComicSearchHistoryTag(
-                                label = tag,
-                                onClick = { search(tag) }
+                item(key = "filters") {
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { filtersOpen = !filtersOpen }.heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.FilterList, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                if (excluded.isEmpty()) "排除标签" else "已排除 ${excluded.size} 项",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                excluded.joinToString("、"), Modifier.weight(1f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Icon(if (filtersOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                        }
+                        AnimatedVisibility(filtersOpen) {
+                            SearchExclusionEditor(
+                                excludedTags = excluded,
+                                templates = settings.blockedTagTemplateList,
+                                onAddTag = { excluded = searchInput("", excluded + it).excludes },
+                                onRemoveTag = { tag -> excluded = excluded.filterNot { it.equals(tag, ignoreCase = true) } },
+                                onClearTags = { excluded = emptyList() },
+                                onApplyTemplate = { excluded = searchInput("", excluded + it.tagList).excludes },
+                                onOpenTemplateSettings = { nav.navigate("blockedTags") },
                             )
                         }
+                    }
+                }
+                if (matched.isNotEmpty()) {
+                    item(key = "matches") {
+                        Terms("匹配的历史", matched, ::search)
+                    }
+                }
+                if (query.isEmpty()) {
+                    item(key = "recent") {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = history.isNotEmpty(), exit = fadeOut(tween(340)),
+                        ) {
+                            Terms(
+                                title = "最近搜索", words = if (showAll) history else history.take(9), onSelect = ::search,
+                                actions = {
+                                    if (history.size > 9) {
+                                        TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "收起" else "全部") }
+                                    }
+                                    IconButton(
+                                        modifier = Modifier.particleBurst(clearPulse),
+                                        enabled = history.isNotEmpty(),
+                                        onClick = {
+                                            clearPulse++
+                                            historySearchManager.clear()
+                                            showAll = false
+                                        },
+                                    ) { Icon(Icons.Rounded.DeleteSweep, "清空搜索历史") }
+                                }
+                            )
+                        }
+                    }
+                    if (hot.isNotEmpty()) item(key = "popular") { Terms("热门搜索", hot, ::search) }
+                }
+                item(key = "extract") {
+                    TextButton(onClick = { nav.navigate("extractCode") }) {
+                        Text("提取编号")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.padding(start = 6.dp).size(18.dp))
                     }
                 }
             }
@@ -256,68 +241,72 @@ fun ComicSearchScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Terms(
+    title: String,
+    words: List<String>,
+    onSelect: (String) -> Unit,
+    actions: @Composable () -> Unit = {},
+) {
+    Column(Modifier.fillMaxWidth().animateContentSize(tween(180))) {
+        Row(Modifier.heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            actions()
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            words.forEach { word -> ComicSearchHistoryTag(word) { onSelect(word) } }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SearchInputCard(
-    textFieldState: androidx.compose.foundation.text.input.TextFieldState,
-    focusRequester: FocusRequester,
-    onSearch: () -> Unit
+private fun SearchBar(
+    field: TextFieldState,
+    requester: FocusRequester,
+    onBack: () -> Unit,
+    onSubmit: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val expressive = LocalMotionPolicy.current.expressive
+    val entry = remember { Animatable(if (expressive) 0f else 1f) }
+    LaunchedEffect(Unit) { if (expressive) entry.animateTo(1f, tween(220)) }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        IconButton(onClick = onBack, modifier = Modifier.jellyPress()) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+        }
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.weight(1f).graphicsLayer {
+                val offset = 1f - entry.value
+                translationY = offset * 40.dp.toPx()
+                scaleX = 1f + offset * 0.04f
+            }.liquidGlass(28.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                Icons.Rounded.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 12.dp)
-            )
-            androidx.compose.material3.TextField(
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(focusRequester),
-                state = textFieldState,
+            TextField(
+                state = field,
+                modifier = Modifier.weight(1f).focusRequester(requester),
                 lineLimits = TextFieldLineLimits.SingleLine,
                 placeholder = {
-                    Text(
-                        "搜索漫画名 / 作者 / +标签",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("作品、作者或编号", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
-                colors = androidx.compose.material3.TextFieldDefaults.colors(
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    disabledContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    errorContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    errorIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    cursorColor = MaterialTheme.colorScheme.primary
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
                 ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                onKeyboardAction = { onSearch() }
+                onKeyboardAction = { onSubmit() },
             )
-            if (textFieldState.text.toString().isNotEmpty()) {
-                IconButton(onClick = {
-                    textFieldState.edit { replace(0, length, "") }
-                }) {
-                    Icon(Icons.Rounded.Cancel, contentDescription = "清空")
-                }
+            if (field.text.isNotEmpty()) IconButton(onClick = { field.edit { replace(0, length, "") } }) {
+                Icon(Icons.Rounded.Cancel, "清空输入", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = onSearch) {
-                Icon(Icons.Rounded.Search, contentDescription = "搜索")
+            IconButton(onClick = onSubmit, enabled = field.text.isNotBlank(), modifier = Modifier.jellyPress()) {
+                Icon(Icons.Rounded.Search, "搜索", tint = MaterialTheme.colorScheme.primary)
             }
         }
     }

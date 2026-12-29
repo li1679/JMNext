@@ -1,24 +1,27 @@
 package com.par9uet.jm.ui.feature.user
 
-import com.par9uet.jm.core.common.InitManager
+import androidx.paging.PagingSource
 import com.par9uet.jm.core.model.CollectComicOrderFilter
+import com.par9uet.jm.core.model.Comic
+import com.par9uet.jm.core.model.FavoriteFilter
+import com.par9uet.jm.core.model.PageData
 import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.data.repository.impl.EmbeddedClientManager
-import com.par9uet.jm.data.repository.impl.UserRepositoryImpl
+import com.par9uet.jm.data.repository.UserRepository
+import io.mockk.coEvery
 import io.mockk.mockk
-import io.mockk.Called
-import io.mockk.verify
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CollectOrderSupportTest {
-    @Test
-    fun unsupportedOrderIsRejectedBeforeFetchingFavorites() = runTest {
-        val client = mockk<EmbeddedClientManager>()
-        val repository = UserRepositoryImpl(mockk<InitManager>(), client)
-        val result = repository.getCollectComicList(1, CollectComicOrderFilter.UPDATE_TIME, 0)
-        assertTrue(result is NetWorkResult.Error)
-        verify { client wasNot Called }
+    @Test fun updatedOrderAndServerNextPageArePreserved() = runTest {
+        val repository = mockk<UserRepository>()
+        val order = CollectComicOrderFilter.UPDATE_TIME
+        val filter = FavoriteFilter(tags = setOf("tag"))
+        coEvery { repository.getCollectComicList(1, order, 21, filter) } returns
+            NetWorkResult.Success(PageData(listOf(Comic.create(7, "T", emptyList())), 21, 2))
+        val source = CollectComicPagingSource(repository, order, 21, filter) {}
+        val result = source.load(PagingSource.LoadParams.Refresh(null, 60, false)) as PagingSource.LoadResult.Page
+        assertEquals(2, result.nextKey)
     }
 }

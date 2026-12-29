@@ -3,6 +3,8 @@ package com.par9uet.jm.core.common
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 data class LogEntry(
     val timestamp: String,
@@ -15,6 +17,8 @@ data class LogEntry(
 
 object LogBuffer {
     private const val MAX_ENTRIES = 500
+    private val changes = MutableStateFlow(0L)
+    val revision = changes.asStateFlow()
 
     // ArrayDeque：日志在解码热路径上高频调用，ArrayList.removeAt(0) 是 O(n)
     private val entries = ArrayDeque<LogEntry>(MAX_ENTRIES)
@@ -29,6 +33,7 @@ object LogBuffer {
         while (entries.size > MAX_ENTRIES) {
             entries.removeFirst()
         }
+        changes.value++
     }
 
     @Synchronized
@@ -49,5 +54,6 @@ object LogBuffer {
     @Synchronized
     fun clear() {
         entries.clear()
+        changes.value++
     }
 }

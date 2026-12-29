@@ -4,6 +4,7 @@ import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.par9uet.jm.core.model.Comic
 import com.par9uet.jm.data.repository.ComicRepository
+import com.par9uet.jm.data.repository.CatalogCursor
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.core.model.PageData
 
@@ -16,6 +17,7 @@ class WeekComicPagingSource(
     private val comicRepository: ComicRepository,
     private val filter: WeekFilter,
 ) : PagingSource<Int, Comic>() {
+    private val cursor = CatalogCursor.next()
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Comic> {
         val currentPage = params.key ?: 1
         if (filter.categoryId == null || filter.typeId == null) {
@@ -28,19 +30,20 @@ class WeekComicPagingSource(
         return when (val data = comicRepository.getWeekRecommendComicList(
             currentPage,
             filter.categoryId,
-            filter.typeId
+            filter.typeId,
+            cursor,
         )) {
             is NetWorkResult.Error -> {
                 LoadResult.Error(Exception(data.message))
             }
 
             is NetWorkResult.Success<PageData<Comic>> -> {
+                if (invalid || data.data.cursorExpired) return LoadResult.Invalid()
                 val list = data.data.list
-                val isLastPage = data.data.list.size < params.loadSize
                 LoadResult.Page(
                     data = list,
-                    prevKey = if (currentPage == 1) null else currentPage - 1,
-                    nextKey = if (isLastPage) null else currentPage + 1
+                    prevKey = null,
+                    nextKey = data.data.nextPage
                 )
             }
         }

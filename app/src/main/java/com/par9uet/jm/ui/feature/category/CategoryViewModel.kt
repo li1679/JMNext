@@ -10,6 +10,8 @@ import com.par9uet.jm.core.model.CategoryOrder
 import com.par9uet.jm.core.model.ComicCategory
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.data.repository.ComicRepository
+import com.par9uet.jm.data.repository.nativecore.NativeCore
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,27 +34,44 @@ class CategoryViewModel(
     private val _filter = MutableStateFlow(CategoryFilter())
     val filter = _filter.asStateFlow()
     private var directoryJob: Job? = null
+    private var directorySource = -1L
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val comics = filter.flatMapLatest { filter ->
-            Pager(PagingConfig(pageSize = 80, initialLoadSize = 80, prefetchDistance = 6)) {
-                CategoryComicPagingSource(repository, filter)
-            }.flow
-        }.cachedIn(viewModelScope)
+    val comics = combine(filter, NativeCore.sourceRevision) { current, _ ->
+        current
+    }.flatMapLatest { selected ->
+        Pager(PagingConfig(pageSize = 80, initialLoadSize = 80, prefetchDistance = 6)) {
+            CategoryComicPagingSource(repository, selected)
+        }.flow
+    }.cachedIn(viewModelScope)
 
-    init { loadDirectory() }
-
-    fun loadDirectory() {
-        if (directoryJob?.isActive == true) return
+    fun loadDirectory(force: Boolean = false) {
+        val source = NativeCore.sourceRevision.value
+        if (source == directorySource && directoryJob?.isActive == true) return
+        if (directorySource != source) _directory.value = CategoryDirectoryState()
+        directorySource = source
+        directoryJob?.cancel()
         directoryJob = viewModelScope.launch {
-            _directory.update { it.copy(loading = true, error = null) }
-            when (val result = repository.getCategories()) {
+            var selected = filter.value
+            _directory.update { it.copy(loading = it.categories.isEmpty(), error = null) }
+            var result = repository.getCategories(selected, force)
+            while (result is NetWorkResult.Success && selected != filter.value &&
+                source == NativeCore.sourceRevision.value) {
+                selected = filter.value
+                result = repository.getCategories(selected, false)
+            }
+            if (source != NativeCore.sourceRevision.value) return@launch
+            when (val latest = result) {
                 is NetWorkResult.Error -> _directory.update {
-                    it.copy(loading = false, error = result.message)
+                    it.copy(loading = false, error = latest.message)
                 }
-                is NetWorkResult.Success -> _directory.value = CategoryDirectoryState(
-                    loading = false, categories = result.data,
-                )
+                is NetWorkResult.Success -> {
+                    val data = latest.data
+                    _directory.value = CategoryDirectoryState(loading = false, categories = data.categories)
+                    _filter.update { current ->
+                        current.copy(categorySlug = data.slug, subCategorySlug = data.sub, search = data.search)
+                    }
+                }
             }
         }
     }

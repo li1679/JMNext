@@ -1,28 +1,23 @@
 package com.par9uet.jm.ui.feature.reader
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,190 +25,110 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.par9uet.jm.core.designsystem.liquid.jellyPress
+import com.par9uet.jm.core.designsystem.liquid.liquidGlass
+import com.par9uet.jm.core.designsystem.liquid.overlayHitShield
 import kotlin.math.roundToInt
 
 @Composable
-fun ToolsBar(
-    modifier: Modifier = Modifier,
+internal fun ToolsBar(
     currentIndex: Int,
     pageCount: Int,
     previousChapterEnabled: Boolean,
     nextChapterEnabled: Boolean,
-    showResetZoom: Boolean = false,
+    chaptersAvailable: Boolean,
+    active: Boolean,
     onPreviousChapter: () -> Unit,
     onNextChapter: () -> Unit,
-    onPageSelected: (index: Int) -> Unit,
-    onResetZoom: () -> Unit = {},
+    onSelectChapter: () -> Unit,
+    onMode: () -> Unit,
+    onPageSelected: (Int) -> Unit
 ) {
     val lastIndex = (pageCount - 1).coerceAtLeast(0)
-    val safeIndex = currentIndex.coerceIn(0, lastIndex)
-    val currentPage = if (pageCount <= 0) 0 else safeIndex + 1
-    val progress = if (pageCount <= 0) 0f else currentPage.toFloat() / pageCount
-    val progressText = if (pageCount <= 0) "0%" else "${(progress * 100).roundToInt()}%"
+    var preview by remember(active, pageCount) { mutableStateOf<Float?>(null) }
+    val sliderValue = preview ?: currentIndex.coerceIn(0, lastIndex).toFloat()
+    val shownPage = (sliderValue.roundToInt() + 1).coerceAtMost(pageCount)
 
-    Card(
-        modifier = modifier
+    Column(
+        modifier = Modifier
+            .widthIn(max = 560.dp)
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
-            .widthIn(max = 560.dp),
-        shape = RoundedCornerShape(28.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+            .liquidGlass(26.dp)
+            .overlayHitShield()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                FilledTonalIconButton(
-                    enabled = previousChapterEnabled,
-                    onClick = onPreviousChapter
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.NavigateBefore,
-                        contentDescription = "上一章"
-                    )
+            // Preview locally while scrubbing. A drag across 500 pages is one jump.
+            Slider(
+                value = sliderValue,
+                onValueChange = { preview = it },
+                onValueChangeFinished = {
+                    preview?.roundToInt()?.let(onPageSelected)
+                    preview = null
+                },
+                valueRange = 0f..lastIndex.coerceAtLeast(1).toFloat(),
+                enabled = active && lastIndex > 0,
+                modifier = Modifier.weight(1f).semantics {
+                    contentDescription = "阅读进度，第 $shownPage 页，共 $pageCount 页"
                 }
-                Text(
-                    text = "$currentPage / $pageCount",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = progressText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FilledTonalIconButton(
-                        enabled = nextChapterEnabled,
-                        onClick = onNextChapter
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.NavigateNext,
-                            contentDescription = "下一章"
-                        )
-                    }
-                }
-            }
-            if (showResetZoom) {
-                TextButton(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally),
-                    onClick = onResetZoom
-                ) {
-                    Text(
-                        text = "还原页面",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-            PageProgressBar(
-                currentIndex = safeIndex,
-                pageCount = pageCount,
-                onPageSelected = onPageSelected
             )
+            Text(
+                text = "$shownPage / $pageCount",
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = if (preview != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
+        Row(Modifier.fillMaxWidth()) {
+            ReaderAction(Modifier.weight(1f), Icons.AutoMirrored.Filled.NavigateBefore,
+                "上一章", active && previousChapterEnabled, onPreviousChapter)
+            ReaderAction(Modifier.weight(1f), Icons.AutoMirrored.Filled.MenuBook,
+                "目录", active && chaptersAvailable, onSelectChapter)
+            ReaderAction(Modifier.weight(1f), Icons.Rounded.Tune, "模式", active, onMode)
+            ReaderAction(Modifier.weight(1f), Icons.AutoMirrored.Filled.NavigateNext,
+                "下一章", active && nextChapterEnabled, onNextChapter)
         }
     }
 }
 
 @Composable
-private fun PageProgressBar(
-    currentIndex: Int,
-    pageCount: Int,
-    onPageSelected: (index: Int) -> Unit
+private fun ReaderAction(
+    modifier: Modifier,
+    image: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val disabledColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f)
-    var size by remember { mutableStateOf(IntSize.Zero) }
-
-    fun selectFromX(x: Float) {
-        if (pageCount <= 1 || size.width <= 0) return
-
-        val fraction = (x / size.width).coerceIn(0f, 1f)
-        val target = (fraction * (pageCount - 1)).roundToInt().coerceIn(0, pageCount - 1)
-        onPageSelected(target)
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .onSizeChanged { size = it }
-            .pointerInput(pageCount, size) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    selectFromX(down.position.x)
-                    do {
-                        val event = awaitPointerEvent()
-                        event.changes.forEach { change ->
-                            if (change.pressed) {
-                                selectFromX(change.position.x)
-                                change.consume()
-                            }
-                        }
-                    } while (event.changes.any { it.pressed })
-                }
-            }
+    val color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)
+    Column(
+        modifier = modifier.heightIn(min = 52.dp)
+            .jellyPress()
+            .clip(MaterialTheme.shapes.large)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val trackHeight = 8.dp.toPx()
-            val thumbRadius = 12.dp.toPx()
-            val centerY = size.height / 2f
-            val radius = trackHeight / 2f
-            val activeFraction = if (pageCount <= 1) {
-                0f
-            } else {
-                currentIndex.toFloat() / (pageCount - 1).toFloat()
-            }.coerceIn(0f, 1f)
-            val activeWidth = this.size.width * activeFraction
-            val activeColor = if (pageCount > 1) primary else disabledColor
-
-            drawRoundRect(
-                color = trackColor,
-                topLeft = Offset(0f, centerY - trackHeight / 2f),
-                size = Size(this.size.width, trackHeight),
-                cornerRadius = CornerRadius(radius, radius)
-            )
-            drawRoundRect(
-                color = activeColor,
-                topLeft = Offset(0f, centerY - trackHeight / 2f),
-                size = Size(activeWidth, trackHeight),
-                cornerRadius = CornerRadius(radius, radius)
-            )
-            drawCircle(
-                color = activeColor,
-                radius = thumbRadius,
-                center = Offset(activeWidth, centerY)
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.82f),
-                radius = 4.dp.toPx(),
-                center = Offset(activeWidth, centerY)
-            )
-        }
+        Icon(image, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Text(
+            text = label,
+            color = color,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

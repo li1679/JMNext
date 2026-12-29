@@ -26,7 +26,8 @@ class CategoryComicPagingSourceTest {
         }, filter)
         val result = source.load(PagingSource.LoadParams.Append(2, 60, false)) as PagingSource.LoadResult.Page
         assertEquals(3, result.nextKey)
-        assertEquals(1, result.prevKey)
+        // A raw page may have been skipped between visible batches.
+        assertNull(result.prevKey)
         assertEquals(listOf(blockedComic), result.data)
     }
 

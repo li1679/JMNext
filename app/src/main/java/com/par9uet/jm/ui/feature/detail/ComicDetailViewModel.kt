@@ -5,367 +5,203 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
+import com.par9uet.jm.core.common.ToastManager
 import com.par9uet.jm.core.model.Comic
+import com.par9uet.jm.core.model.CommonUIState
 import com.par9uet.jm.data.database.dao.DownloadComicDao
+import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.repository.UserRepository
-import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.domain.store.RemoteSettingManager
-import com.par9uet.jm.core.common.ToastManager
-import com.par9uet.jm.core.model.CommonUIState
-import com.par9uet.jm.ui.feature.detail.ComicCommentPagingSource
-import com.par9uet.jm.core.common.log
+import com.par9uet.jm.data.repository.nativecore.Favorites
+import com.par9uet.jm.domain.store.UserManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
 class ComicDetailViewModel(
     private val comicRepository: ComicRepository,
     private val toastManager: ToastManager,
     private val downloadComicDao: DownloadComicDao,
-    private val remoteSettingManager: RemoteSettingManager,
+    private val userManager: UserManager,
     private val userRepository: UserRepository,
 ) : ViewModel() {
-    private val _comicDetailState = MutableStateFlow<CommonUIState<Comic>>(
-        CommonUIState(
-            isLoading = true,
-        )
-    )
+    private val _comicDetailState = MutableStateFlow(CommonUIState<Comic>(isLoading = true))
     val comicDetailState = _comicDetailState.asStateFlow()
+    private val _pending = MutableStateFlow<Set<String>>(emptySet())
+    val pending = _pending.asStateFlow()
+    private val _commentComicState = MutableStateFlow(CommonUIState<Unit>())
+    val commentComicState = _commentComicState.asStateFlow()
+    private val _likedComments = MutableStateFlow<Map<Int, Int?>>(emptyMap())
+    val likedComments = _likedComments.asStateFlow()
 
-    /** 详情请求只允许最后一次导航目标写回状态。 */
-    private var comicDetailJob: Job? = null
-    private var comicDetailRequestId = 0L
+    private val uid: Int get() = userManager.userState.value.data?.id ?: 0
+    private var currentUid = uid
+    private var requestedId: Int? = null
+    private var detailJob: Job? = null
+    private var revision = 0L
+
+    init {
+        viewModelScope.launch {
+            Favorites.changes.collect { change ->
+                val comic = _comicDetailState.value.data ?: return@collect
+                if (comic.id in change.ids && currentUid == change.owner) {
+                    replaceComic(comic.id, change.owner) { it.copy(isCollect = change.collected) }
+                }
+            }
+        }
+    }
+
+    private fun syncAccount() {
+        if (currentUid != uid) {
+            currentUid = uid
+            _likedComments.value = emptyMap()
+            _commentComicState.value = CommonUIState()
+            reset(null)
+        }
+    }
+
+    // 详情模型在 Activity 级共享；点击下一本或切换账号时撤销旧读取，不重放写请求。
+    fun reset(id: Int?) {
+        if (id != null && id == requestedId && currentUid == uid && _comicDetailState.value.data != null) return
+        detailJob?.cancel()
+        revision++
+        requestedId = null
+        _comicDetailState.value = CommonUIState(isLoading = true)
+    }
+
+    fun open(id: Int) {
+        syncAccount()
+        if (requestedId != id || (_comicDetailState.value.data == null && detailJob?.isActive != true)) getComicDetail(id)
+    }
+
+    fun isShowing(id: Int, accountId: Int) = currentUid == accountId && requestedId == id
 
     fun getComicDetail(id: Int) {
-        comicDetailJob?.cancel()
-        val requestId = ++comicDetailRequestId
-        comicDetailJob = viewModelScope.launch {
-            _comicDetailState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = "",
-                )
-            }
-            when (val data = comicRepository.getComicDetail(id)) {
-                is NetWorkResult.Error -> {
-                    if (requestId == comicDetailRequestId) {
-                        _comicDetailState.update {
-                            it.copy(
-                                isError = true,
-                                errorMsg = data.message
-                            )
-                        }
-                    }
-                }
-
-                is NetWorkResult.Success<Comic> -> {
-                    if (requestId == comicDetailRequestId) {
-                        _comicDetailState.update {
-                            it.copy(
-                                data = data.data
-                            )
-                        }
-                    }
-                }
-            }
-            if (requestId == comicDetailRequestId) {
-                _comicDetailState.update {
-                    it.copy(
-                        isLoading = false
-                    )
-                }
+        syncAccount()
+        detailJob?.cancel()
+        val request = ++revision
+        val owner = uid
+        val existing = _comicDetailState.value.data.takeIf { requestedId == id }
+        requestedId = id
+        _comicDetailState.value = CommonUIState(isLoading = true, data = existing)
+        detailJob = viewModelScope.launch {
+            val result = comicRepository.getComicDetail(id)
+            if (request != revision || owner != uid) return@launch
+            _comicDetailState.value = when (result) {
+                is NetWorkResult.Error -> CommonUIState(isError = true, data = existing, errorMsg = result.message)
+                is NetWorkResult.Success -> CommonUIState(data = result.data)
             }
         }
     }
 
-    private val _likeComicState = MutableStateFlow(CommonUIState(data = null))
-    val likeComicState = _likeComicState.asStateFlow()
-    fun likeComic(id: Int) {
+    fun downloadedChapters(id: Int): Flow<Set<Int>> = downloadComicDao.observeCompletedIds(id)
+
+    private fun once(key: String, block: suspend (Int) -> Unit) {
+        if (key in _pending.value || uid == 0) return
+        val owner = uid
+        _pending.value += key
         viewModelScope.launch {
-            _likeComicState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = comicRepository.likeComic(id)) {
-                is NetWorkResult.Error -> {
-                    _likeComicState.update {
-                        it.copy(
-                            isError = true,
-                            errorMsg = data.message
-                        )
-                    }
-                }
-
-                is NetWorkResult.Success<Unit> -> {
-                    toastManager.showAsync("喜欢成功")
-                    _comicDetailState.update { state ->
-                        val currentData = state.data
-                        if (currentData?.id == id) {
-                            state.copy(
-                                data = currentData.copy(
-                                    isLike = true,
-                                    likeCount = currentData.likeCount + 1
-                                )
-                            )
-                        } else {
-                            state
-                        }
-                    }
-                }
-            }
-            _likeComicState.update {
-                it.copy(
-                    isLoading = false,
-                )
+            try {
+                block(owner)
+            } finally {
+                _pending.value -= key
             }
         }
     }
 
-    private val _collectComicState = MutableStateFlow(CommonUIState(data = null))
-    val collectComicState = _collectComicState.asStateFlow()
-    fun collect(id: Int) {
-        viewModelScope.launch {
-            _collectComicState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = comicRepository.collectComic(id)) {
-                is NetWorkResult.Error -> {
-                    _collectComicState.update {
-                        it.copy(
-                            isError = true,
-                            errorMsg = data.message
-                        )
-                    }
-                }
+    private fun replaceComic(id: Int, owner: Int, transform: (Comic) -> Comic) {
+        if (uid != owner) return
+        _comicDetailState.update { state ->
+            val current = state.data
+            if (current != null && current.id == id) state.copy(data = transform(current)) else state
+        }
+    }
 
-                is NetWorkResult.Success<Unit> -> {
-                    toastManager.showAsync("收藏成功")
-                    _comicDetailState.update { state ->
-                        val currentData = state.data
-                        if (currentData?.id == id) {
-                            state.copy(data = currentData.copy(isCollect = true))
-                        } else {
-                            state
-                        }
-                    }
+    fun likeComic(id: Int) = once("like:$id") { owner ->
+        if (_comicDetailState.value.data?.id != id) return@once
+        val result = userRepository.like(owner, id)
+        if (owner != uid) return@once
+        when (result) {
+            is NetWorkResult.Error -> toastManager.showAsync(result.message)
+            is NetWorkResult.Success -> {
+                val receipt = result.data
+                replaceComic(id, owner) {
+                    it.copy(isLike = receipt.liked, likeCount = receipt.count ?: it.likeCount)
                 }
-            }
-            _collectComicState.update {
-                it.copy(
-                    isLoading = false,
-                )
+                toastManager.showAsync(if (receipt.liked) "已喜欢" else "已取消喜欢")
             }
         }
     }
 
-    fun unCollect(id: Int) {
-        viewModelScope.launch {
-            _collectComicState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = comicRepository.unCollectComic(id)) {
-                is NetWorkResult.Error -> {
-                    _collectComicState.update {
-                        it.copy(
-                            isError = true,
-                            errorMsg = data.message
-                        )
-                    }
-                }
-
-                is NetWorkResult.Success<Unit> -> {
-                    toastManager.showAsync("取消收藏成功")
-                    _comicDetailState.update { state ->
-                        val currentData = state.data
-                        if (currentData?.id == id) {
-                            state.copy(data = currentData.copy(isCollect = false))
-                        } else {
-                            state
-                        }
-                    }
-                }
-            }
-            _collectComicState.update {
-                it.copy(
-                    isLoading = false,
-                )
-            }
+    fun unCollect(id: Int) = once("collect:$id") { owner ->
+        val result = Favorites.set(id, false, user = owner)
+        if (owner != uid) return@once
+        when (result) {
+            is NetWorkResult.Error -> toastManager.showAsync(result.message)
+            is NetWorkResult.Success -> toastManager.showAsync("已取消收藏")
         }
     }
 
-    // 收藏夹选择相关
-    private val _folderList = MutableStateFlow<Map<String, String>>(emptyMap())
-    val folderList = _folderList.asStateFlow()
-
-    private val _showFolderPicker = MutableStateFlow(false)
-    val showFolderPicker = _showFolderPicker.asStateFlow()
-
-    fun refreshFolderList() {
-        viewModelScope.launch {
-            val order = com.par9uet.jm.core.model.CollectComicOrderFilter.COLLECT_TIME
-            when (val data = userRepository.getCollectComicList(1, order, 0)) {
-                is NetWorkResult.Success -> _folderList.value = data.data.folderList ?: emptyMap()
-                else -> {}
-            }
+    fun collectWithFolder(id: Int, folderId: String, folderName: String) = once("collect:$id") { owner ->
+        val result = Favorites.set(id, true, folderId, owner)
+        if (owner != uid) return@once
+        when (result) {
+            is NetWorkResult.Error -> toastManager.showAsync(result.message)
+            is NetWorkResult.Success -> toastManager.showAsync(when {
+                result.data.folderError != null -> "已收藏，未确认移动结果：${result.data.folderError}"
+                folderId == "0" -> "已收藏"
+                else -> "已收藏到 $folderName"
+            })
         }
     }
 
-    fun showFolderPicker() {
-        _showFolderPicker.value = true
+    fun toggleTracking(id: Int, onResult: (NetWorkResult<Boolean>) -> Unit) = once("track:$id") { owner ->
+        val result = userRepository.toggleTracking(owner, id)
+        if (uid == owner) onResult(result)
     }
 
-    fun hideFolderPicker() {
-        _showFolderPicker.value = false
-    }
-
-    fun collectWithFolder(comicId: Int, folderId: String) {
-        viewModelScope.launch {
-            _showFolderPicker.value = false
-            _collectComicState.update { it.copy(isLoading = true, isError = false, errorMsg = "") }
-            // 先收藏到默认夹
-            when (val data = comicRepository.collectComic(comicId)) {
-                is NetWorkResult.Error -> {
-                    _collectComicState.update { it.copy(isError = true, errorMsg = data.message) }
-                }
-                is NetWorkResult.Success<Unit> -> {
-                    // 如果选择了非默认夹，再移动到目标夹
-                    if (folderId != "0") {
-                        when (val moveResult = comicRepository.moveComicToFolder(comicId, folderId)) {
-                            is NetWorkResult.Error -> {
-                                toastManager.showAsync("已收藏但移动到收藏夹失败：${moveResult.message}")
-                            }
-                            is NetWorkResult.Success<Unit> -> {
-                                val folderName = _folderList.value[folderId] ?: "收藏夹"
-                                toastManager.showAsync("已收藏到 $folderName")
-                            }
-                        }
-                    } else {
-                        toastManager.showAsync("收藏成功")
-                    }
-                    _comicDetailState.update { state ->
-                        val currentData = state.data
-                        if (currentData?.id == comicId) {
-                            state.copy(data = currentData.copy(isCollect = true))
-                        } else {
-                            state
-                        }
-                    }
-                }
-            }
-            _collectComicState.update { it.copy(isLoading = false) }
-        }
-    }
-
-    fun reset(id: Int?) {
-        comicDetailJob?.cancel()
-        comicDetailJob = null
-        comicDetailRequestId++
-        if (id != null && id == _comicDetailState.value.data?.id && !_comicDetailState.value.isLoading) {
-            return
-        }
-        _comicDetailState.update {
-            CommonUIState(
-                isLoading = true,
-            )
-        }
-    }
-
-    private val _commentComicIdState = MutableStateFlow(0)
-    val commentComicIdState = _commentComicIdState.asStateFlow()
-
+    private val commentTarget = MutableStateFlow<Pair<Int, Int>?>(null)
     @OptIn(ExperimentalCoroutinesApi::class)
-    val commentPager = _commentComicIdState.flatMapLatest { comicId ->
+    val commentPager = commentTarget.filterNotNull().flatMapLatest { (comicId, _) ->
         Pager(
-            config = PagingConfig(pageSize = 20, prefetchDistance = 6, initialLoadSize = 20),
-            pagingSourceFactory = {
-                ComicCommentPagingSource(
-                    comicRepository,
-                    comicId
-                )
-            }
+            config = PagingConfig(pageSize = 10, prefetchDistance = 4, initialLoadSize = 10),
+            pagingSourceFactory = { ComicCommentPagingSource(comicRepository, comicId) }
         ).flow
     }.cachedIn(viewModelScope)
 
     fun changeCommentComicId(comicId: Int) {
-        _commentComicIdState.update {
-            comicId
+        syncAccount()
+        if (commentTarget.value != (comicId to uid) && !_commentComicState.value.isLoading) {
+            _commentComicState.value = CommonUIState()
         }
+        commentTarget.value = comicId to uid
     }
 
-    private val _commentComicState = MutableStateFlow(CommonUIState(data = null))
-    val commentComicState = _commentComicState.asStateFlow()
-    fun comment(
-        content: String,
-        comicId: Int,
-        commentId: Int? = null,
-        onSuccess: (() -> Unit)? = null
-    ) {
+    fun comment(content: String, comicId: Int, commentId: Int?, onSuccess: () -> Unit) {
+        if (content.isBlank() || uid <= 0 || _commentComicState.value.isLoading) return
+        val owner = uid
+        _commentComicState.value = CommonUIState(isLoading = true)
         viewModelScope.launch {
-            _commentComicState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = comicRepository.comment(content, comicId, commentId)) {
-                is NetWorkResult.Error -> {
-                    _commentComicState.update {
-                        it.copy(
-                            isError = true,
-                            errorMsg = data.message
-                        )
-                    }
-                    toastManager.showAsync(data.message)
-                }
-
-                is NetWorkResult.Success<Unit> -> {
-                    log("commentArg $content, $comicId, $commentId")
+            val result = comicRepository.comment(content, comicId, commentId)
+            if (owner != uid) return@launch
+            _commentComicState.value = when (result) {
+                is NetWorkResult.Error -> CommonUIState(isError = true, errorMsg = result.message)
+                is NetWorkResult.Success -> {
                     toastManager.showAsync("发送成功")
-                    onSuccess?.invoke()
+                    onSuccess()
+                    CommonUIState(data = Unit)
                 }
-            }
-            _commentComicState.update {
-                it.copy(
-                    isLoading = false,
-                )
             }
         }
     }
 
-    // 评论点赞：记录已点赞的评论ID，避免重复点赞
-    private val _likedCommentIds = MutableStateFlow<Set<Int>>(emptySet())
-    val likedCommentIds = _likedCommentIds.asStateFlow()
-
-    fun likeComment(commentId: Int, onResult: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
-            when (val data = comicRepository.likeComment(commentId)) {
-                is NetWorkResult.Error -> {
-                    toastManager.showAsync("点赞失败：${data.message}")
-                    onResult(false)
-                }
-
-                is NetWorkResult.Success<Unit> -> {
-                    _likedCommentIds.update { it + commentId }
-                    onResult(true)
-                }
+    fun likeComment(album: Int, commentId: Int) = once("vote:$commentId") { owner ->
+        if (_likedComments.value.containsKey(commentId)) return@once
+        when (val result = userRepository.vote(owner, album, commentId)) {
+            is NetWorkResult.Error -> toastManager.showAsync(result.message)
+            is NetWorkResult.Success -> if (owner == uid) {
+                _likedComments.update { it + (commentId to result.data.count) }
             }
         }
     }

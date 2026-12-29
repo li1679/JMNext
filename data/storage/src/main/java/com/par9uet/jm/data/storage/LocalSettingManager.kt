@@ -34,6 +34,33 @@ class LocalSettingManager(
 
     fun updateTheme(theme: String) = updateSetting { it.copy(theme = theme) }
 
+    fun setPalette(
+        preset: String,
+        primary: String? = null,
+        secondary: String? = null,
+        tertiary: String? = null,
+        error: String? = null,
+    ) = updateSetting {
+        it.copy(
+            colorPalettePreset = preset,
+            customColorPrimary = primary,
+            customColorSecondary = secondary,
+            customColorTertiary = tertiary,
+            customColorError = error,
+        )
+    }
+
+    fun setGridColumns(home: Int, collect: Int, download: Int, history: Int, search: Int) =
+        updateSetting {
+            it.copy(
+                homeGridColumns = home.coerceIn(0, 6),
+                collectGridColumns = collect.coerceIn(0, 6),
+                downloadGridColumns = download.coerceIn(0, 6),
+                historyGridColumns = history.coerceIn(0, 6),
+                searchGridColumns = search.coerceIn(0, 6),
+            )
+        }
+
     fun updatePrefetchCount(prefetchCount: String) =
         updateSetting { it.copy(prefetchCount = prefetchCount.toInt()) }
 
@@ -197,9 +224,13 @@ class LocalSettingManager(
         }
     }
 
+    @Synchronized
     private fun updateSetting(update: (LocalSetting) -> LocalSetting) {
-        _localSettingState.update(update)
-        localSettingStorage.set(_localSettingState.value)
+        val current = _localSettingState.value
+        val next = update(current)
+        if (next == current) return
+        localSettingStorage.set(next)
+        _localSettingState.value = next
     }
 
     private fun LocalSetting.withBlockedTagTemplates(templates: List<BlockedTagTemplate>): LocalSetting {
@@ -212,9 +243,7 @@ class LocalSettingManager(
 
     private var appTaskInfo = AppTaskInfo(
         taskName = "load local app settings",
-        // 必须排在所有网络任务之前：初始化是串行的，而界面要靠本地设置来决定
-        // 是否上锁、是否显示引导。让它等在远程请求后面，一旦网络慢，
-        // 界面就会拿着默认值做决定——应用锁会被当成「未开启」而跳过。
+        // 独立完成锁定和引导判断，不依赖任何远程请求。
         sort = 0,
     )
 

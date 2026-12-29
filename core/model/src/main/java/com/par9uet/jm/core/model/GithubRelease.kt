@@ -7,4 +7,5 @@ data class GithubRelease(
     val body: String,
     val downloadUrl: String,
     val fileName: String,
+    val hasUpdate: Boolean,
 )

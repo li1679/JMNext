@@ -9,6 +9,8 @@ import com.par9uet.jm.ui.feature.user.UserCollectComicScreen
 import com.par9uet.jm.ui.feature.user.SignInScreen
 
 import com.par9uet.jm.ui.feature.user.LoginScreen
+import com.par9uet.jm.ui.feature.user.NotificationScreen
+import com.par9uet.jm.ui.feature.user.TrackingScreen
 
 import com.par9uet.jm.ui.feature.settings.LogViewerScreen
 
@@ -49,6 +51,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -64,7 +68,7 @@ import com.par9uet.jm.ui.feature.reader.ComicReadScreen
 import com.par9uet.jm.ui.feature.home.TabScreen
 import com.par9uet.jm.ui.feature.home.ComicViewModel
 import com.par9uet.jm.domain.notification.EXTRA_NAVIGATE_ROUTE
-import com.par9uet.jm.core.common.deserializeExcludedTags
+import com.par9uet.jm.data.repository.nativecore.deserializeExcludedTags
 import org.koin.compose.viewmodel.koinActivityViewModel
 
 @Composable
@@ -109,6 +113,8 @@ fun AppScreen(
                 TabScreen(tabName = tabName)
             }
             composable("login") { LoginScreen() }
+            composable("notifications") { NotificationScreen() }
+            composable("tracking") { TrackingScreen() }
             composable(route = "userCollectComic") { UserCollectComicScreen() }
             composable(route = "userHistoryComic") { UserHistoryComicScreen() }
             composable(route = "userHistoryComment") { UserHistoryCommentScreen() }
@@ -169,9 +175,8 @@ fun AppScreen(
                     .get<String>("excludedTags")
                 val searchContent = restoredSearchContent
                     ?: backStackEntry.arguments?.getString("searchContent").orEmpty()
-                val excludedTags = deserializeExcludedTags(
-                    restoredExcludedTags ?: backStackEntry.arguments?.getString("excludedTags")
-                )
+                val encoded = restoredExcludedTags ?: backStackEntry.arguments?.getString("excludedTags")
+                val excludedTags = androidx.compose.runtime.remember(encoded) { deserializeExcludedTags(encoded) }
                 ComicSearchScreen(
                     initialSearchContent = searchContent,
                     initialExcludedTags = excludedTags
@@ -190,11 +195,16 @@ fun AppScreen(
             ) { backStackEntry ->
                 val searchContent = backStackEntry.arguments?.getString("searchContent") ?: ""
                 val excludedTagsValue = backStackEntry.arguments?.getString("excludedTags") ?: ""
-                val excludedTags = deserializeExcludedTags(excludedTagsValue)
-                LaunchedEffect(searchContent, excludedTagsValue) {
-                    comicViewModel.changeSearchComicContent(searchContent, excludedTags)
+                val excludedTags = androidx.compose.runtime.remember(excludedTagsValue) { deserializeExcludedTags(excludedTagsValue) }
+                val filter by comicViewModel.searchComicFilterState.collectAsStateWithLifecycle()
+                if (filter.searchContent == searchContent && filter.excludedTags == excludedTags) {
+                    ComicSearchResultScreen()
+                } else {
+                    // Don't start an old/empty pager for the one frame before route arguments arrive.
+                    LaunchedEffect(searchContent, excludedTagsValue) {
+                        comicViewModel.changeSearchComicContent(searchContent, excludedTags)
+                    }
                 }
-                ComicSearchResultScreen()
             }
             composable(route = "comicRecommend") { ComicWeekRecommendScreen() }
             composable(

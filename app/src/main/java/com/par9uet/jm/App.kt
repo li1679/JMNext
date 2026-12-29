@@ -1,376 +1,210 @@
 package com.par9uet.jm
 
-import android.os.Build
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.par9uet.jm.data.storage.LocalSettingManager
-import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.core.common.ToastManager
+import com.par9uet.jm.core.model.Comic
+import com.par9uet.jm.core.model.LocalSetting
+import com.par9uet.jm.data.network.model.NetWorkResult
+import com.par9uet.jm.data.repository.ComicRepository
+import com.par9uet.jm.data.repository.nativecore.NativeCore
+import com.par9uet.jm.data.storage.LocalSettingManager
 import com.par9uet.jm.domain.store.UserManager
-import com.par9uet.jm.ui.feature.settings.AppLockScreen
 import com.par9uet.jm.navigation.AppScreen
+import com.par9uet.jm.ui.component.ForegroundTasks
+import com.par9uet.jm.ui.component.LocalForegroundTasks
+import com.par9uet.jm.ui.component.ProvideCovers
+import com.par9uet.jm.ui.component.TaskIsland
+import com.par9uet.jm.ui.component.rememberClipboard
+import com.par9uet.jm.ui.feature.settings.AppLockScreen
 import com.par9uet.jm.ui.feature.shared.LoadingScreen
 import com.par9uet.jm.ui.feature.shared.NsfwWarningDialog
-import com.par9uet.jm.ui.feature.user.WelcomeScreen
-import com.par9uet.jm.ui.feature.shared.GlobalViewModel
 import com.par9uet.jm.ui.feature.user.UserViewModel
+import com.par9uet.jm.ui.feature.user.WelcomeScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinActivityViewModel
 
-/** 启动动画的最短可见时间，避免加载很快时闪一下 */
-private const val SPLASH_MIN_VISIBLE_MS = 400L
-
-/**
- * 从剪贴板识别漫画编码：须带 JM 前缀或整串为纯数字。
- * 不可抽取任意文本里的数字再拼接——「2024年10月」「订单号」都会误命中。
- */
-private val JM_CODE_REGEX = Regex("""(?i)JM[\s:：]*(\d{3,12})""")
-
-private fun extractComicId(text: String): Int? {
-    val trimmed = text.trim()
-    JM_CODE_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
-    if (trimmed.length in 3..12 && trimmed.all { it.isDigit() }) return trimmed.toIntOrNull()
-    return null
-}
-
 @Composable
-fun App(
-    globalViewModel: GlobalViewModel = koinActivityViewModel(),
-    userViewModel: UserViewModel = koinActivityViewModel(),
-    toastManager: ToastManager = getKoin().get(),
-    localSettingManager: LocalSettingManager = getKoin().get(),
-    userManager: UserManager = getKoin().get(),
-    remoteSettingManager: com.par9uet.jm.domain.store.RemoteSettingManager = getKoin().get(),
-    imageLoader: coil.ImageLoader = getKoin().get(),
-    comicRepository: ComicRepository = getKoin().get()
-) {
-    LaunchedEffect(Unit) {
-        globalViewModel.init()
-    }
-    val localSetting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
-    val isLogin by userManager.isLoginState.collectAsStateWithLifecycle()
-    val remoteSetting by remoteSettingManager.remoteSettingState.collectAsStateWithLifecycle()
-
-    // 锁定状态：初始为 true（启动即锁定），等待本地设置加载完成后根据 appLockEnabled 决定
-    // 这样可以避免启动时主界面内容闪现后再显示锁屏
-    var isLocked by remember { mutableStateOf(true) }
-    var settingsLoaded by remember { mutableStateOf(false) }
-    // NSFW 警告本次会话是否已处理
-    var sessionNsfwDismissed by remember { mutableStateOf(false) }
-    // 首次启动引导
-    var showOnboarding by remember { mutableStateOf(false) }
-    // 启动加载动画（初始化期间及引导完成后显示）
-    var showLoadingScreen by remember { mutableStateOf(true) }
-
-    // 只等本地设置读出磁盘，不等整条初始化链。
-    // 初始化是串行的，远程设置最长会占 12 秒，而这里原先只等 8 秒就按
-    // 当时的 localSettingState 做决定——网络慢时拿到的是默认值，
-    // 后果是老用户重看引导，以及更严重的：应用锁被当成未开启而跳过。
-    LaunchedEffect(Unit) {
-        localSettingManager.loaded.first { it }
-        settingsLoaded = true
-        // 首次启动且未完成引导时显示欢迎页
-        if (!localSettingManager.localSettingState.value.onboardingCompleted) {
-            showOnboarding = true
-        }
-        // 仅当应用锁未开启时才解锁；若已开启，isLocked 保持 true，立即显示锁屏
-        if (!localSettingManager.localSettingState.value.appLockEnabled) {
-            isLocked = false
-        }
-        if (localSettingManager.localSettingState.value.nsfwWarningDismissed) {
-            sessionNsfwDismissed = true
-        }
-    }
-    // 加载完成后只补足「最短显示时间」的缺口，通常等于立即放行
-    val splashStartedAt = remember { System.currentTimeMillis() }
-    LaunchedEffect(settingsLoaded, showOnboarding) {
-        if (settingsLoaded && !showOnboarding) {
-            val remaining = SPLASH_MIN_VISIBLE_MS - (System.currentTimeMillis() - splashStartedAt)
-            if (remaining > 0) kotlinx.coroutines.delay(remaining)
-            showLoadingScreen = false
-        }
-    }
-    // 应用锁被关闭时解除锁定
-    LaunchedEffect(localSetting.appLockEnabled) {
-        if (settingsLoaded && !localSetting.appLockEnabled) isLocked = false
-    }
-
-    // 自动签到：等待本地设置和登录状态都恢复后执行。
-    // 登录状态通常晚于设置加载，不能因为首次检查时仍为 false 就永久跳过。
-    LaunchedEffect(settingsLoaded, isLogin, localSetting.autoSignInEnabled) {
-        if (!settingsLoaded || !isLogin) return@LaunchedEffect
-        val ls = localSettingManager.localSettingState.value
-        if (!ls.autoSignInEnabled) return@LaunchedEffect
-        kotlinx.coroutines.delay(2000L)
-        userViewModel.getSignInData()
-        val signData = kotlinx.coroutines.withTimeoutOrNull(10000L) {
-            userViewModel.signDataState.first { state -> !state.isLoading }
-        } ?: return@LaunchedEffect
-        val todayDayOfMonth = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)
-        val isSigned = signData.data?.dateMap?.get(todayDayOfMonth)?.isSign == true
-        if (isSigned) return@LaunchedEffect
-        userViewModel.signIn()
-    }
-
-    // 从后台返回时重新锁定
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, localSetting.appLockEnabled) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && localSetting.appLockEnabled) {
-                isLocked = true
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // 剪切板自动检测漫画编码（设置开关开启时）
-    var clipboardDetectedComicId by remember { mutableStateOf<Int?>(null) }
-    var clipboardDetectedComic by remember { mutableStateOf<com.par9uet.jm.core.model.Comic?>(null) }
-    var clipboardDetectLoading by remember { mutableStateOf(false) }
-    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
-    var lastClipboardText by remember { mutableStateOf("") }
-    val latestClipboardText by rememberUpdatedState(lastClipboardText)
-    var pendingNavComicId by remember { mutableStateOf(-1) }
-    val mainNavController = rememberNavController()
-
-    DisposableEffect(lifecycleOwner, localSetting.clipboardAutoDetectEnabled, settingsLoaded) {
-        if (!localSetting.clipboardAutoDetectEnabled) {
-            onDispose { }
-        } else {
-            val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    val clipText = clipboardManager.getText()?.text ?: ""
-                    if (clipText.isNotBlank() && clipText != latestClipboardText) {
-                        lastClipboardText = clipText
-                        val comicId = extractComicId(clipText)
-                        if (comicId != null) {
-                            clipboardDetectLoading = true
-                            clipboardDetectedComicId = comicId
-                        }
-                    }
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-        }
-    }
-
-    // 剪切板检测后获取详情
-    LaunchedEffect(clipboardDetectedComicId) {
-        val id = clipboardDetectedComicId ?: return@LaunchedEffect
-        clipboardDetectLoading = true
-        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { comicRepository.getComicDetail(id) }.getOrNull()
-        }
-        when (result) {
-            is com.par9uet.jm.data.network.model.NetWorkResult.Success -> {
-                clipboardDetectedComic = result.data
-            }
-            else -> {
-                toastManager.showAsync("剪切板检测：漫画编码 ${id} 无效")
-                clipboardDetectedComicId = null
-            }
-        }
-        clipboardDetectLoading = false
-    }
-
-    // 剪切板检测确认跳转
-    LaunchedEffect(pendingNavComicId) {
-        if (pendingNavComicId > 0) {
-            mainNavController.navigate("comicDetail/$pendingNavComicId")
-            pendingNavComicId = -1
-        }
-    }
-
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) {
-        toastManager.message.collect { text ->
-            snackbarHostState.showSnackbar(
-                message = text,
-                actionLabel = null,
-                withDismissAction = true,
-                duration = SnackbarDuration.Short
-            )
-        }
-    }
-
-    // 启动加载动画：设置加载前或引导完成后的最短显示时间内显示加载页
-    if (!settingsLoaded || (showLoadingScreen && !showOnboarding)) {
+fun App(localSettingManager: LocalSettingManager = getKoin().get()) {
+    // Read the settings snapshot only after publication. On a warm start there
+    // is no intermediate frame populated with default lock or warning flags.
+    val loaded by localSettingManager.loaded.collectAsStateWithLifecycle()
+    if (!loaded) {
         LoadingScreen()
         return
     }
+    val settings by localSettingManager.localSettingState.collectAsStateWithLifecycle()
+    val owner = LocalLifecycleOwner.current
+    var onboarding by remember { mutableStateOf(!settings.onboardingCompleted) }
+    var locked by remember { mutableStateOf(settings.appLockEnabled) }
+    var warned by remember { mutableStateOf(settings.nsfwWarningDismissed) }
+    var opened by remember { mutableStateOf(false) }
 
-    // 优先级：欢迎引导 > 应用锁 > NSFW 警告 > 主应用
-    val showAppLock = localSetting.appLockEnabled && isLocked && !showOnboarding
-    val showNsfwDialog = !showAppLock && !showOnboarding &&
-            !sessionNsfwDismissed &&
-            !localSetting.nsfwWarningDismissed
-    // NSFW 弹窗显示时模糊背景（API 31+ 支持，低版本仅显示半透明遮罩）
-    val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
-    if (showOnboarding) {
-        WelcomeScreen(
-            onComplete = {
-                showOnboarding = false
-                // 引导完成后若应用锁已启用且仍处于锁定状态，保持锁定
-                // 否则解锁进入主应用
-                if (!localSetting.appLockEnabled) {
-                    isLocked = false
-                }
+    DisposableEffect(owner, localSettingManager) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && localSettingManager.localSettingState.value.appLockEnabled) {
+                locked = true
             }
-        )
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    if (onboarding) {
+        WelcomeScreen(onComplete = {
+            val saved = localSettingManager.localSettingState.value
+            locked = saved.appLockEnabled
+            warned = saved.nsfwWarningDismissed
+            onboarding = false
+        })
         return
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 主应用内容 + Snackbar，当 NSFW 弹窗显示时模糊
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (showNsfwDialog && canBlur) Modifier.blur(32.dp) else Modifier
-                )
-        ) {
-            AppScreen(externalNavController = mainNavController)
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 80.dp)
-                    .imePadding()
-            )
-        }
-        if (showAppLock) {
-            AppLockScreen(
-                unlockMode = localSetting.appLockUnlockMode,
-                correctPassword = localSetting.appLockPassword,
-                correctPattern = localSetting.appLockPattern,
-                passwordLength = localSetting.appLockPasswordLength,
-                onUnlock = { isLocked = false }
-            )
-        } else if (showNsfwDialog) {
+    // The first lock/warning precedes even composing the catalogue. On a subsequent
+    // background lock keep the destination alive and put a non-dismissible window above
+    // *all* of its dialogs, so a reader position or an export isn't lost.
+    val showLock = locked && localSettingManager.localSettingState.value.appLockEnabled
+    if (showLock && !opened) {
+        Lock(localSettingManager.localSettingState.value) { locked = false }
+        return
+    }
+    if (!showLock && !warned && !settings.nsfwWarningDismissed) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             NsfwWarningDialog(
-                onAccept = { dontShowAgain ->
-                    if (dontShowAgain) localSettingManager.dismissNsfwWarning()
-                    sessionNsfwDismissed = true
+                onAccept = { persist ->
+                    if (persist) localSettingManager.dismissNsfwWarning()
+                    warned = true
                 },
-                onDismiss = {
-                    // 本次会话关闭，下次启动再次提示
-                    sessionNsfwDismissed = true
-                }
+                onDismiss = { warned = true },
             )
         }
+        return
+    }
+    LaunchedEffect(Unit) { opened = true }
+    Catalogue(settings, showLock)
 
-        // 剪切板自动检测漫画编码弹窗（左侧封面小窗口 + 右侧信息）
-        val detectedComic = clipboardDetectedComic
-        if (detectedComic != null) {
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = {
-                    clipboardDetectedComic = null
-                    clipboardDetectedComicId = null
-                },
-                title = { androidx.compose.material3.Text("检测到漫画编码", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
-                text = {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
-                    ) {
-                        coil.compose.AsyncImage(
-                            model = "${remoteSetting.imgHost}/media/albums/${detectedComic.id}_3x4.jpg",
-                            imageLoader = imageLoader,
-                            contentDescription = "${detectedComic.name}的封面",
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier
-                                .width(96.dp)
-                                .height(128.dp)
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
-                        ) {
-                            androidx.compose.material3.Text(
-                                text = "JM${detectedComic.id}",
-                                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                                color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                            )
-                            androidx.compose.material3.Text(
-                                text = detectedComic.name,
-                                style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                            if (detectedComic.authorList.isNotEmpty()) {
-                                androidx.compose.material3.Text(
-                                    text = "作者：${detectedComic.authorList.joinToString("、")}",
-                                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                )
-                            }
-                            if (detectedComic.tagList.isNotEmpty()) {
-                                androidx.compose.material3.Text(
-                                    text = "标签：${detectedComic.tagList.take(8).joinToString("、")}",
-                                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 3,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = {
-                        val navId = detectedComic.id
-                        clipboardDetectedComic = null
-                        clipboardDetectedComicId = null
-                        pendingNavComicId = navId
-                    }) { androidx.compose.material3.Text("跳转详情") }
-                },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(onClick = {
-                        clipboardDetectedComic = null
-                        clipboardDetectedComicId = null
-                    }) { androidx.compose.material3.Text("取消") }
-                }
+    if (showLock) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
             )
+        ) {
+            Lock(settings) { locked = false }
         }
     }
+}
+
+@Composable
+private fun Catalogue(
+    settings: LocalSetting,
+    showLock: Boolean,
+    userViewModel: UserViewModel = koinActivityViewModel(),
+    toastManager: ToastManager = getKoin().get(),
+    userManager: UserManager = getKoin().get(),
+    comicRepository: ComicRepository = getKoin().get(),
+) {
+    val nav = rememberNavController()
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route
+    val account by userManager.userState.collectAsStateWithLifecycle()
+    val accountId = account.data?.id ?: 0
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(accountId, settings.autoSignInEnabled, lifecycle) {
+        if (accountId <= 0 || !settings.autoSignInEnabled) return@LaunchedEffect
+        delay(2_000L)
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        userViewModel.autoSignIn(accountId)
+    }
+
+    var lastClipboardId by remember { mutableStateOf<Int?>(null) }
+    var lookup by remember { mutableStateOf<Int?>(null) }
+    var preview by remember { mutableStateOf<Comic?>(null) }
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val typing by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+    val editor = typing || route?.startsWith("comicSearch") == true ||
+        route?.startsWith("comment/") == true || route == "login" ||
+        route == "extractCode" || route == "appLockSetting" || route == "blockedTags"
+    val detect = settings.clipboardAutoDetectEnabled && !showLock && !editor && route != null &&
+        route != "comicRead/{id}" && route != "localComicRead/{id}"
+    val clipboard = if (detect) rememberClipboard() else null
+    val focused = detect && LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(clipboard, focused) {
+        if (clipboard == null) {
+            lookup = null
+            preview = null
+        } else if (focused) {
+            val id = withContext(Dispatchers.IO) {
+                val text = clipboard.read()
+                if (text.isBlank()) null else NativeCore.extractId(text)
+            }
+            if (id != lastClipboardId) {
+                preview = null
+                lookup = id
+                lastClipboardId = id
+            }
+        }
+    }
+    LaunchedEffect(lookup) {
+        val id = lookup ?: return@LaunchedEffect
+        userManager.awaitRestored()
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        when (val result = comicRepository.getComicDetail(id)) {
+            is NetWorkResult.Success -> preview = result.data
+            is NetWorkResult.Error -> toastManager.showAsync("无法打开 JM$id：${result.message}")
+        }
+        lookup = null
+    }
+
+    val tasks = remember { ForegroundTasks() }
+    CompositionLocalProvider(LocalForegroundTasks provides tasks) {
+        ProvideCovers {
+            TaskIsland(
+                nav = nav, clipboard = preview, detecting = lookup != null,
+                clearClipboard = { preview = null }, userModel = userViewModel, toastManager = toastManager,
+                locked = showLock, editing = editor,
+            ) { AppScreen(externalNavController = nav) }
+        }
+    }
+}
+
+@Composable
+private fun Lock(settings: LocalSetting, unlock: () -> Unit) {
+    AppLockScreen(
+        unlockMode = settings.appLockUnlockMode,
+        correctPassword = settings.appLockPassword,
+        correctPattern = settings.appLockPattern,
+        passwordLength = settings.appLockPasswordLength,
+        onUnlock = unlock,
+    )
 }

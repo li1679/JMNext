@@ -9,5 +9,5 @@ interface UpdateRepository {
         const val RELEASES_URL = "https://github.com/li1679/JMNext/releases"
     }
 
-    suspend fun getLatestRelease(): NetWorkResult<GithubRelease>
+    suspend fun getLatestRelease(currentVersion: String): NetWorkResult<GithubRelease>
 }

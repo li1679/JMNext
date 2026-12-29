@@ -1,30 +1,33 @@
 package com.par9uet.jm.domain.store
 
-import com.par9uet.jm.core.common.ToastManager
-
 import android.content.Context
-import com.par9uet.jm.domain.cache.getCommonCacheDir
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
+import com.par9uet.jm.core.common.ToastManager
 import com.par9uet.jm.core.common.formatBytes
+import com.par9uet.jm.core.common.logError
+import com.par9uet.jm.data.repository.nativecore.ApkTransfer
+import com.par9uet.jm.data.repository.nativecore.UpdateCore
 import com.par9uet.jm.domain.notification.APP_UPDATE_NOTIFICATION_ID
 import com.par9uet.jm.domain.notification.cancelProgressNotification
 import com.par9uet.jm.domain.notification.showProgressNotification
 import com.par9uet.jm.domain.notification.showUpdateDownloadedNotification
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.io.FileOutputStream
-import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CancellationException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.math.roundToInt
 
 enum class AppUpdateDownloadStatus {
@@ -56,215 +59,192 @@ class AppUpdateDownloadManager(
     private val context: Context,
     private val scope: CoroutineScope,
     private val toastManager: ToastManager,
-    private val client: OkHttpClient = OkHttpClient(),
+    private val transfer: ApkTransfer = UpdateCore,
 ) {
     private val taskLock = Any()
     private var job: Job? = null
-    @Volatile
-    private var paused = false
-
-    /**
-     * 下载代次。
-     *
-     * start 与 cancel 都会让它自增，正在跑的旧任务据此判断自己是否已被取代。
-     * 没有它时，start 先把 canceled 置 true 又立刻重置为 false，
-     * 旧任务随后进入失败回调，会把刚开始的新任务状态改写成 Error。
-     */
-    private val generation = AtomicInteger(0)
-
-    /** 正在飞行的请求。阻塞在 socket 读取时只有 cancel() 能把它叫醒 */
-    @Volatile
-    private var activeCall: Call? = null
-
+    private var generation = 0L
     private val _state = MutableStateFlow(AppUpdateDownloadState())
     val state = _state.asStateFlow()
 
-    fun start(request: AppUpdateDownloadRequest) = synchronized(taskLock) {
+    // A notification can outlive the process. Never trust a path from a launcher intent:
+    // only restore a newer, matching package from this app's own cache.
+    @Suppress("DEPRECATION")
+    suspend fun restore(currentVersion: String) = withContext(Dispatchers.IO) {
+        if (state.value.status != AppUpdateDownloadStatus.Idle) return@withContext
+        try {
+            val directory = File(context.cacheDir, "updates")
+            if (!directory.isDirectory) return@withContext
+            val candidates = UpdateCore.cached(directory, currentVersion)
+            if (candidates.isEmpty()) return@withContext
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else PackageManager.GET_SIGNATURES
+            val manager = context.packageManager
+            val installed = manager.getPackageInfo(context.packageName, flags)
+            val signers = installed.signers()
+            if (signers.isEmpty()) return@withContext
+            val selected = candidates.firstOrNull { (version, file) ->
+                val apk = manager.getPackageArchiveInfo(file.absolutePath, flags)
+                apk != null && apk.packageName == installed.packageName && apk.versionName == version &&
+                    PackageInfoCompat.getLongVersionCode(apk) > PackageInfoCompat.getLongVersionCode(installed) &&
+                    apk.signers() == signers
+            } ?: return@withContext
+            val size = selected.file.length()
+            synchronized(taskLock) {
+                if (state.value.status == AppUpdateDownloadStatus.Idle && size > 0L) {
+                    _state.value = AppUpdateDownloadState(
+                        status = AppUpdateDownloadStatus.Completed,
+                        version = selected.version,
+                        fileName = selected.file.name,
+                        downloadedBytes = size,
+                        totalBytes = size,
+                        savedPath = selected.file.absolutePath,
+                    )
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logError("应用更新", "读取已下载的安装包失败：${error.message}")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun PackageInfo.signers() =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            signingInfo?.apkContentsSigners.orEmpty().toSet()
+        } else signatures.orEmpty().toSet()
+
+    fun start(request: AppUpdateDownloadRequest): Unit = synchronized(taskLock) {
         if (request.downloadUrl.isBlank()) {
             toastManager.showAsync("未找到 APK 下载链接")
             return
         }
-        cancelInternal(resetState = false)
-        paused = false
-        val myGeneration = generation.incrementAndGet()
+        stopCurrent()
+        val id = generation
         _state.value = AppUpdateDownloadState(
             status = AppUpdateDownloadStatus.Downloading,
             version = request.version,
             fileName = request.fileName,
-            downloadUrl = request.downloadUrl
+            downloadUrl = request.downloadUrl,
         )
-        job = scope.launch {
-            download(request, myGeneration)
-        }
+        job = scope.launch(Dispatchers.IO) { download(request, id) }
     }
 
     fun pause() = synchronized(taskLock) {
-        paused = true
-        _state.update {
-            if (it.status == AppUpdateDownloadStatus.Downloading) {
-                it.copy(status = AppUpdateDownloadStatus.Paused, speedBytesPerSecond = 0L)
-            } else {
-                it
-            }
+        val current = state.value
+        if (current.status == AppUpdateDownloadStatus.Downloading) {
+            _state.value = current.copy(status = AppUpdateDownloadStatus.Paused, speedBytesPerSecond = 0L)
+            notifyProgress()
         }
     }
 
     fun resume() = synchronized(taskLock) {
-        paused = false
-        _state.update {
-            if (it.status == AppUpdateDownloadStatus.Paused) {
-                it.copy(status = AppUpdateDownloadStatus.Downloading)
-            } else {
-                it
-            }
+        val current = state.value
+        if (current.status == AppUpdateDownloadStatus.Paused) {
+            _state.value = current.copy(status = AppUpdateDownloadStatus.Downloading)
+            notifyProgress()
         }
     }
 
     fun cancel() = synchronized(taskLock) {
-        cancelInternal(resetState = true)
-        cancelProgressNotification(context, APP_UPDATE_NOTIFICATION_ID)
+        stopCurrent()
+        _state.value = state.value.copy(status = AppUpdateDownloadStatus.Canceled, speedBytesPerSecond = 0L)
     }
 
     fun sendToBackground() = synchronized(taskLock) {
-        _state.update { it.copy(background = true) }
+        _state.value = state.value.copy(background = true)
         notifyProgress()
     }
 
-    private fun cancelInternal(resetState: Boolean) {
-        // 自增代次让在跑的任务立即失效，它随后写状态时会被 isCurrent 挡掉
-        generation.incrementAndGet()
-        paused = false
-        // job.cancel() 对阻塞在 input.read() 的线程不起作用，必须同时断开连接
-        activeCall?.cancel()
-        activeCall = null
+    // All generation checks, notifications, and final file publication share taskLock.
+    private fun stopCurrent() {
+        generation++
         job?.cancel()
         job = null
-        if (resetState) {
-            _state.update { it.copy(status = AppUpdateDownloadStatus.Canceled, speedBytesPerSecond = 0L) }
+        cancelProgressNotification(context, APP_UPDATE_NOTIFICATION_ID)
+    }
+
+    private suspend fun publish(id: Long, action: () -> Unit) {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            synchronized(taskLock) {
+                if (id != generation) throw CancellationException("更新任务已被替换")
+                if (state.value.status != AppUpdateDownloadStatus.Paused) {
+                    action()
+                    return
+                }
+            }
+            // Pause also gates EOF: a last in-flight read cannot publish a paused APK.
+            state.first { it.status != AppUpdateDownloadStatus.Paused }
         }
     }
 
-    private suspend fun download(
-        request: AppUpdateDownloadRequest,
-        myGeneration: Int
-    ) = withContext(Dispatchers.IO) {
-        fun isCurrent() = generation.get() == myGeneration
-        var tempFile: File? = null
+    private suspend fun download(request: AppUpdateDownloadRequest, id: Long) {
+        var temporary: File? = null
         try {
-            val httpRequest = Request.Builder()
-                .url(request.downloadUrl)
-                .header("User-Agent", "jmcomic-next-android")
-                .build()
-            val call = synchronized(taskLock) {
-                if (!isCurrent()) return@withContext
-                client.newCall(httpRequest).also { activeCall = it }
-            }
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("下载失败：HTTP ${response.code}")
-                }
-                val body = response.body ?: error("下载失败：响应体为空")
-                val totalBytes = body.contentLength().takeIf { it > 0L } ?: 0L
-                val file = File(getCommonCacheDir(context), "updates/${request.fileName}")
-                file.parentFile?.mkdirs()
-                val partial = File.createTempFile("update-", ".part", file.parentFile)
-                tempFile = partial
-                var downloaded = 0L
-                var windowBytes = 0L
-                var lastTick = System.currentTimeMillis()
-                body.byteStream().use { input ->
-                    FileOutputStream(partial).use { output ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            while (paused && isCurrent()) {
-                                delay(250)
-                            }
-                            if (!isCurrent()) {
-                                return@withContext
-                            }
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            windowBytes += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastTick >= 500L) {
-                                val speed = (windowBytes * 1000f / (now - lastTick)).roundToInt().toLong()
-                                synchronized(taskLock) {
-                                    if (!isCurrent()) return@withContext
-                                    _state.update {
-                                        it.copy(
-                                            downloadedBytes = downloaded,
-                                            totalBytes = totalBytes,
-                                            speedBytesPerSecond = speed,
-                                            status = if (paused) AppUpdateDownloadStatus.Paused else AppUpdateDownloadStatus.Downloading
-                                        )
-                                    }
-                                    notifyProgress()
-                                }
-                                windowBytes = 0L
-                                lastTick = now
-                            }
-                        }
-                    }
-                }
-                if (!partial.isApkArchive()) {
-                    error("下载内容不是有效的 APK，请打开发布页重试")
-                }
-                synchronized(taskLock) {
-                    if (!isCurrent()) return@withContext
-                    check(partial.renameTo(file)) { "无法保存 APK 文件" }
-                    _state.update {
-                        it.copy(
-                            status = AppUpdateDownloadStatus.Completed,
-                            downloadedBytes = downloaded,
-                            totalBytes = totalBytes,
-                            speedBytesPerSecond = 0L,
-                            savedPath = file.absolutePath
-                        )
-                    }
-                    cancelProgressNotification(context, APP_UPDATE_NOTIFICATION_ID)
-                    showUpdateDownloadedNotification(
-                        context = context,
-                        version = request.version,
-                        savedPath = file.absolutePath
+            val directory = File(context.cacheDir, "updates")
+            directory.mkdirs()
+            val target = File(directory, File(request.fileName).name)
+            val partial = File.createTempFile("update-", ".part", directory)
+            temporary = partial
+            state.first { it.status != AppUpdateDownloadStatus.Paused }
+            val size = transfer.download(request.downloadUrl, partial) { written, total, speed ->
+                publish(id) {
+                    _state.value = state.value.copy(
+                        downloadedBytes = written,
+                        totalBytes = total,
+                        speedBytesPerSecond = speed,
                     )
+                    notifyProgress()
                 }
             }
-        } catch (throwable: CancellationException) {
-            throw throwable
-        } catch (throwable: Exception) {
-            // 已被取代或取消的任务不得改写状态，否则旧任务的失败会把
-            // 刚启动的新任务显示成「下载失败」
+            publish(id) {
+                Files.move(
+                    partial.toPath(), target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE,
+                )
+                _state.value = state.value.copy(
+                    status = AppUpdateDownloadStatus.Completed,
+                    downloadedBytes = size,
+                    totalBytes = size,
+                    speedBytesPerSecond = 0L,
+                    savedPath = target.absolutePath,
+                )
+                cancelProgressNotification(context, APP_UPDATE_NOTIFICATION_ID)
+                showUpdateDownloadedNotification(context, request.version, target.absolutePath)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
             synchronized(taskLock) {
-                if (isCurrent()) {
-                    _state.update {
-                        it.copy(
-                            status = AppUpdateDownloadStatus.Error,
-                            speedBytesPerSecond = 0L,
-                            errorMessage = throwable.message ?: "下载失败"
-                        )
-                    }
+                if (id == generation) {
+                    _state.value = state.value.copy(
+                        status = AppUpdateDownloadStatus.Error,
+                        speedBytesPerSecond = 0L,
+                        errorMessage = error.message ?: "下载失败",
+                    )
                     cancelProgressNotification(context, APP_UPDATE_NOTIFICATION_ID)
                 }
             }
         } finally {
-            tempFile?.delete()
-            synchronized(taskLock) {
-                if (isCurrent()) activeCall = null
-            }
+            temporary?.delete()
         }
     }
 
     private fun notifyProgress() {
-        val state = _state.value
-        if (!state.background) return
+        val current = state.value
+        if (!current.background) return
+        val paused = current.status == AppUpdateDownloadStatus.Paused
+        if (!paused && current.status != AppUpdateDownloadStatus.Downloading) return
+        val percent = (current.progress * 100).roundToInt()
         showProgressNotification(
             context = context,
             notificationId = APP_UPDATE_NOTIFICATION_ID,
-            title = "正在下载更新 ${state.version}",
-            text = "${(state.progress * 100).roundToInt()}% · ${formatBytes(state.speedBytesPerSecond)}/s",
-            progressPercent = (state.progress * 100).roundToInt()
+            title = if (paused) "更新已暂停 ${current.version}" else "正在下载更新 ${current.version}",
+            text = if (paused) "$percent%" else "$percent% · ${formatBytes(current.speedBytesPerSecond)}/s",
+            progressPercent = percent,
         )
     }
 }
@@ -274,14 +254,3 @@ data class AppUpdateDownloadRequest(
     val fileName: String,
     val downloadUrl: String
 )
-
-private fun File.isApkArchive(): Boolean {
-    if (length() < 4L) return false
-    return inputStream().use { input ->
-        val signature = ByteArray(4)
-        input.read(signature) == signature.size &&
-            signature[0] == 0x50.toByte() && signature[1] == 0x4B.toByte() &&
-            signature[2] in setOf(0x03.toByte(), 0x05.toByte(), 0x07.toByte()) &&
-            signature[3] in setOf(0x04.toByte(), 0x06.toByte(), 0x08.toByte())
-    }
-}

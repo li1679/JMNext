@@ -1,13 +1,13 @@
 package com.par9uet.jm.ui.feature.settings
 
 import androidx.compose.foundation.layout.Column
+import com.par9uet.jm.core.designsystem.liquid.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -33,9 +33,12 @@ internal fun SetBackupPasswordDialog(onConfirm: (String) -> Unit, onDismiss: () 
         onDismissRequest = onDismiss,
         title = { Text("设置备份密码") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BackupPasswordField(password, { password = it }, "密码（至少 8 个字符）")
                 BackupPasswordField(confirmation, { confirmation = it }, "再次输入密码")
+                if (confirmation.isNotEmpty() && password != confirmation) {
+                    Text("两次输入的密码不一致", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = {
@@ -52,7 +55,8 @@ private fun BackupPasswordField(value: String, onChange: (String) -> Unit, label
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().lightSweep(!enabled, 14.dp),
+        shape = MaterialTheme.shapes.medium,
         label = { Text(label) },
         enabled = enabled,
         singleLine = true,
@@ -92,12 +96,13 @@ internal fun VerifyBackupDialog(
                     )
                     if (pattern != null) Text("图案已输入")
                 }
-                if (busy) CircularProgressIndicator()
+                if (busy) Text("正在验证备份…", color = MaterialTheme.colorScheme.primary)
                 errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
             TextButton(
+                modifier = Modifier.lightSweep(busy).jellyPress(),
                 enabled = !busy && (!needsPassword || password.isNotEmpty()) && (!needsPattern || pattern != null),
                 onClick = {
                     busy = true

@@ -1,26 +1,16 @@
 package com.par9uet.jm.core.common
 
-import com.par9uet.jm.core.model.Comic
+import com.par9uet.jm.core.model.BlockedTagTemplate
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class BlockedTagsTest {
     @Test
-    fun filtersGlobalTagsAcrossComicTagFields() {
-        val visible = Comic.create(1, "visible", listOf("author"))
-        val blocked = Comic(
-            id = 2,
-            name = "blocked",
-            description = "",
-            readCount = 0,
-            likeCount = 0,
-            commentCount = 0,
-            tagList = listOf("safe"),
-            roleList = listOf("blocked-role"),
-            workList = listOf(),
-            price = 0,
+    fun localTemplatesDoNotDuplicateTheSameRule() {
+        val templates = listOf(
+            BlockedTagTemplate("A", listOf(" Hero ", "角色")),
+            BlockedTagTemplate("B", listOf("hero", "作品", "  ")),
         )
-
-        assertEquals(listOf(visible), listOf(visible, blocked).filterBlockedTags(listOf("blocked-role")))
+        assertEquals(listOf("Hero", "角色", "作品"), flattenBlockedTagTemplates(templates))
     }
 }

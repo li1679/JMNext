@@ -3,404 +3,314 @@ package com.par9uet.jm.domain.image
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.drawable.BitmapDrawable
+import android.graphics.Canvas
+import android.graphics.ColorSpace
+import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
+import android.os.Build
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import androidx.core.graphics.createBitmap
-import androidx.core.graphics.drawable.toBitmap
-import coil.ImageLoader
-import coil.request.ErrorResult
-import coil.request.ImageRequest
-import coil.request.SuccessResult
-import coil.size.Size
-import com.par9uet.jm.domain.cache.getCommonPicDecodeCacheDir
 import com.par9uet.jm.core.common.WEBP_QUALITY_CACHE
-import com.par9uet.jm.core.common.calculateScrambleSeed
+import com.par9uet.jm.core.common.WEBP_QUALITY_DOWNLOAD
 import com.par9uet.jm.core.common.compressWebpCompat
 import com.par9uet.jm.core.common.logError
+import com.par9uet.jm.domain.cache.CachedPage
+import com.par9uet.jm.data.repository.nativecore.NativeFailure
+import com.par9uet.jm.data.repository.nativecore.Recovery
+import com.par9uet.jm.domain.cache.writeAtomically
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
 
 sealed class ImageResultState {
     object Loading : ImageResultState()
-    data class Success(
-        val decodeImageBitmap: ImageBitmap,
-        val decodeImageAspectRatio: Float
-    ) :
-        ImageResultState()
-
-    data class Failure(val reason: String) : ImageResultState()
+    data class Success(val decodeImageBitmap: ImageBitmap, val decodeImageAspectRatio: Float) : ImageResultState()
+    data class Animation(val drawable: Drawable) : ImageResultState()
+    data class Failure(val reason: String, val recovery: Recovery = Recovery.RETRY) : ImageResultState()
 }
 
+/**
+ * One state per page. Rust owns fetching and supplies the strip count; Android
+ * decodes the compressed bytes once. Nothing displayed by Compose is recycled.
+ */
 class ComicPicImageState(
     val index: Int,
     val comicId: Int,
     val originSrc: String,
-    val __scrambleId: Int,
-    val __speed: String,
-    private val picImageLoader: ImageLoader,
-    private val imageFetcher: (suspend () -> ByteArray?)? = null,
-    /**
-     * 解扰用的 aid（photo 页面里的 `var aid`），与本子 id 在多章本子上不同，传错会整章错版。
-     * <= 0 时回退到 comicId。
-     */
-    val __aId: Int = 0,
+    private val strips: Int,
+    private val imageFetcher: (suspend (background: Boolean) -> ByteArray?)? = null,
 ) {
-
-    /** 真正参与分块数计算的 aid */
-    private val scrambleAid: Int
-        get() = if (__aId > 0) __aId else comicId
-
-    private val stateLock = Any()
-    private var decodeGeneration = 0L
-
-    var imageResultState by mutableStateOf<ImageResultState>(ImageResultState.Loading)
-
-    private fun beginDecode(): Long = synchronized(stateLock) {
-        decodeGeneration += 1
-        imageResultState = ImageResultState.Loading
-        decodeGeneration
+    private companion object {
+        // Serialize commits, not decoding or display.
+        val cacheWriter = Semaphore(1)
     }
 
-    /**
-     * 只允许当前这一轮解码写回。
-     *
-     * cancel 与位图处理不在同一线程，单独调用 ensureActive 后仍存在“检查通过、随后被
-     * release、最后旧任务写回”的竞态。把代次检查和状态写入放进同一临界区后，旧任务
-     * 无法复活已经被逐出保留窗口的全尺寸位图。
-     */
-    private fun publishIfCurrent(generation: Long, state: ImageResultState): Boolean =
+    private val stateLock = Any()
+    private var generation = 0L
+
+    var imageResultState by mutableStateOf<ImageResultState>(ImageResultState.Loading)
+        private set
+    // Retain the page envelope even after evicting its pixels so a reverse
+    // scroll does not jump from a placeholder ratio to an already known ratio.
+    var aspectRatio by mutableFloatStateOf(1f / 1.41421356f)
+        private set
+    @Volatile var residentBytes = 0L
+        private set
+
+    private val fileName = originSrc.substringBefore('?').substringBefore('#').substringAfterLast('/')
+    private val isGif = fileName.endsWith(".gif", ignoreCase = true)
+
+    private fun cacheFile(context: Context): CachedPage? {
+        if (imageFetcher == null && strips == 0) return null
+        val extension = when {
+            isGif -> "gif"
+            imageFetcher != null -> "raw"
+            else -> "webp"
+        }
+        // A replaced JPEG and WebP can have the same stem and strip count.
+        // Signed query parameters, unlike the page identity, do not persist.
+        return CachedPage(File(context.cacheDir, "pic_decode/$comicId/${index}_${fileName}_s$strips.$extension"))
+    }
+
+    private fun publish(epoch: Long, state: ImageResultState, bytes: Long = 0L): Boolean =
         synchronized(stateLock) {
-            if (generation != decodeGeneration) {
-                false
-            } else {
-                imageResultState = state
-                true
+            if (generation != epoch) return@synchronized false
+            when (state) {
+                is ImageResultState.Success -> aspectRatio = state.decodeImageAspectRatio
+                is ImageResultState.Animation -> aspectRatio =
+                    state.drawable.intrinsicWidth.toFloat() / state.drawable.intrinsicHeight
+                else -> Unit
             }
+            residentBytes = bytes
+            imageResultState = state
+            true
         }
 
-    /** 释放位图引用并退回未加载态。只丢引用不 recycle：该位图可能正被 Compose 绘制。 */
     fun release() {
         synchronized(stateLock) {
-            decodeGeneration += 1
+            ++generation
+            residentBytes = 0L
             imageResultState = ImageResultState.Loading
         }
     }
 
-    suspend fun decode(context: Context, writeReadingCache: Boolean = true) {
-        val generation = beginDecode()
-        withContext(Dispatchers.Default) {
-            try {
-                decodeImage(context, generation, writeReadingCache)
-            } catch (e: CancellationException) {
-                // 快速翻页时，上一批预加载会被成批取消，这是正常流程而非故障。
-                // 必须原样抛出：捕获它等于吞掉协程的取消信号，
-                // 记成错误还会让日志里刷满并不存在的失败。
-                throw e
-            } catch (e: OutOfMemoryError) {
-                logError("ComicPicImage", "解码图片内存不足: ${e.message}")
-                publishIfCurrent(generation, ImageResultState.Failure("内存不足，无法解码图片"))
-            } catch (e: Exception) {
-                logError("ComicPicImage", "解码图片异常: ${e.stackTraceToString()}")
-                publishIfCurrent(
-                    generation,
-                    ImageResultState.Failure("图片解码失败：${e.message ?: "未知错误"}")
-                )
-            }
+    suspend fun decode(
+        context: Context,
+        writeReadingCache: Boolean = true,
+        background: Boolean = false,
+        onPublished: suspend () -> Unit = {},
+    ) {
+        val epoch = synchronized(stateLock) {
+            imageResultState = ImageResultState.Loading
+            ++generation
         }
-    }
-
-    private suspend fun decodeImage(context: Context, generation: Long, writeReadingCache: Boolean) {
-        val cacheDir = getCommonPicDecodeCacheDir(context, comicId)
-        val page = extractPageFromUrl()
-        // GIF 与服务端标记 speed=1 的图不做解扰，其余由 aid/scrambleId 决定分块数
-        val seed = if (isGif() || __speed == "1") 0 else calculateSeed(page)
-        // 缓存文件名必须带上分块数指纹：解扰参数变化时旧缓存要自动失效，
-        // 否则一次错误解码的结果会被当作成品长期复用，表现为「同一本有时错版」。
-        val cacheFile = File(cacheDir, "${page}_s$seed.webp")
-        val cacheToWrite = cacheFile.takeIf { writeReadingCache }
-
-        if (cacheFile.exists()) {
-            var decodedBitmap: Bitmap? = null
-            var published = false
+        withContext(Dispatchers.IO) {
+            var pending: Bitmap? = null
+            var visible = false
             try {
-                decodedBitmap = BitmapFactory.decodeFile(cacheFile.absolutePath)
-                    ?: run {
-                        cacheFile.delete()
-                        throw IllegalStateException("缓存图片解码为空")
+                val cache = cacheFile(context)
+                val fromCache: Boolean
+                val original: ByteArray?
+                if (isGif && Build.VERSION.SDK_INT >= 28) {
+                    val input = gifBytes(cache, background)
+                    fromCache = input.second
+                    original = input.first
+                    val drawable = ImageDecoder.decodeDrawable(
+                        ImageDecoder.createSource(ByteBuffer.wrap(input.first))
+                    )
+                    currentCoroutineContext().ensureActive()
+                    visible = publish(
+                        epoch, ImageResultState.Animation(drawable),
+                        drawable.intrinsicWidth.toLong() * drawable.intrinsicHeight * 8L + input.first.size
+                    )
+                } else {
+                    val image = if (isGif) {
+                        val input = gifBytes(cache, background)
+                        Decoded(decodeBytes(input.first), input.second, input.first)
+                    } else {
+                        loadBitmap(cache, background)
                     }
-                val decodeImageAspectRatio =
-                    decodedBitmap.width * 1.0f / decodedBitmap.height
-                currentCoroutineContext().ensureActive()
-                published = publishIfCurrent(
-                    generation,
-                    ImageResultState.Success(decodedBitmap.asImageBitmap(), decodeImageAspectRatio)
-                )
-                if (!published) decodedBitmap.recycle()
-                return
-            } catch (e: CancellationException) {
-                if (!published && decodedBitmap?.isRecycled == false) decodedBitmap.recycle()
-                throw e
-            } catch (e: Exception) {
-                if (!published && decodedBitmap?.isRecycled == false) decodedBitmap.recycle()
-                logError("ComicPicImage", "缓存图片解码失败，删除并重新解码: ${e.message}")
-                cacheFile.delete()
-            }
-        }
-
-        val imageData = File(originSrc).takeIf { it.exists() } ?: originSrc
-        val request = ImageRequest.Builder(context)
-            .data(imageData)
-            // 这里必须使用原始 size ，不然解密会有问题，出现白线
-            .size { Size.ORIGINAL }
-            .allowHardware(false)
-            .build()
-
-        when (val result = picImageLoader.execute(request)) {
-            is SuccessResult -> {
-                val drawable = result.drawable
-                // BitmapDrawable 时 toBitmap() 直接返回底层位图，而那张图归 Coil 的
-                // 内存缓存所有；其余类型才是这里新建的，可以安全回收。
-                val bitmap = drawable.toBitmap()
-                val owns = drawable !is BitmapDrawable || drawable.bitmap !== bitmap
-                currentCoroutineContext().ensureActive()
-                val processed = processBitmap(bitmap, seed, cacheToWrite, ownsOriginal = owns)
-                val published = publishIfCurrent(generation, processed)
-                recycleUnpublishedSuccess(processed, published, seed != 0 || owns)
-            }
-
-            is ErrorResult -> {
-                // Coil 加载失败，尝试使用内置 API 的 imageFetcher 回退
-                val fetchedBytes = try {
-                    imageFetcher?.invoke()
-                } catch (e: CancellationException) {
-                    // 回退请求同样属于可取消工作，不能被当成网络失败吞掉。
-                    throw e
-                } catch (e: Exception) {
-                    logError("ComicPicImage", "imageFetcher 调用失败: ${e.stackTraceToString()}")
-                    null
+                    val bitmap = image.bitmap
+                    original = image.original
+                    pending = bitmap
+                    fromCache = image.cached
+                    currentCoroutineContext().ensureActive()
+                    visible = publish(
+                        epoch,
+                        ImageResultState.Success(bitmap.asImageBitmap(), bitmap.width.toFloat() / bitmap.height),
+                        bitmap.allocationByteCount.toLong()
+                    )
                 }
-                if (fetchedBytes != null) {
-                    try {
-                        val originalBitmap = BitmapFactory
-                            .decodeByteArray(fetchedBytes, 0, fetchedBytes.size)
-                        if (originalBitmap != null) {
-                            // 这张位图由本方解码，无人共享，可以回收
-                            val processed = processBitmap(
-                                originalBitmap,
-                                seed,
-                                cacheToWrite,
-                                ownsOriginal = true
-                            )
-                            currentCoroutineContext().ensureActive()
-                            val published = publishIfCurrent(generation, processed)
-                            recycleUnpublishedSuccess(processed, published, ownsBitmap = true)
-                            return
+                if (!visible) return@withContext
+                // Release the decode slot first; the first useful frame must not
+                // wait for WebP encoding, disk I/O or a cache trim.
+                onPublished()
+                if (writeReadingCache && !fromCache && cache != null) {
+                    cacheWriter.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        cache.write { stream ->
+                            if (original != null) stream.write(original)
+                            else check(requireNotNull(pending).compressWebpCompat(WEBP_QUALITY_CACHE, stream)) {
+                                "阅读缓存编码失败"
+                            }
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: OutOfMemoryError) {
-                        logError("ComicPicImage", "内置API图片解码内存不足: ${e.message}")
-                        publishIfCurrent(generation, ImageResultState.Failure("内存不足"))
-                        return
-                    } catch (e: Exception) {
-                        logError("ComicPicImage", "内置API图片解码失败: ${e.stackTraceToString()}")
                     }
                 }
-                currentCoroutineContext().ensureActive()
-                logError("ComicPicImage", "图片加载失败: ${result.throwable.stackTraceToString()}")
-                publishIfCurrent(generation, ImageResultState.Failure("网络错误"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: NativeFailure) {
+                if (!visible) publish(epoch, ImageResultState.Failure(e.message ?: "图片加载失败", e.recovery))
+            } catch (e: OutOfMemoryError) {
+                logError("ComicPicImage", "图片处理内存不足")
+                if (!visible) publish(epoch, ImageResultState.Failure("内存不足，稍后再试"))
+            } catch (e: Exception) {
+                logError("ComicPicImage", "第 " + (index + 1) + " 页：" + e.message)
+                if (!visible) publish(epoch, ImageResultState.Failure("图片加载失败"))
+            } finally {
+                if (!visible) pending?.recycle()
             }
         }
     }
 
-    /**
-     * 按分块数还原并写入缓存，seed 为 0 表示无需解扰。
-     * [ownsOriginal]：来自 Coil 的位图归其内存缓存所有，回收后缓存再命中会拿到废图而崩溃。
-     */
-    private suspend fun processBitmap(
-        originalBitmap: Bitmap,
-        seed: Int,
-        cacheToWrite: File?,
-        ownsOriginal: Boolean
-    ): ImageResultState {
-        var finalBitmap: Bitmap? = null
-        var originalRecycled = false
-        return try {
-            val aspectRatio = originalBitmap.width * 1.0f / originalBitmap.height
-            val processedBitmap = if (seed == 0) {
-                originalBitmap
-            } else {
-                // 解扰产出同尺寸新位图，原图随即无人引用。
-                // 但只有独占它时才能回收，否则会波及 Coil 的内存缓存。
-                decodeBitmap(originalBitmap, seed).also {
-                    if (ownsOriginal) {
-                        originalBitmap.recycle()
-                        originalRecycled = true
-                    }
-                }
-            }
-            finalBitmap = processedBitmap
+    /** A worker owns these pixels exclusively: never publish or retain them. */
+    internal suspend fun saveDownload(context: Context, target: File) {
+        val cache = cacheFile(context)
+        if (isGif) {
+            val bytes = gifBytes(cache, background = true).first
             currentCoroutineContext().ensureActive()
-            if (cacheToWrite != null) saveBitmapAsWebp(processedBitmap, cacheToWrite)
-            ImageResultState.Success(processedBitmap.asImageBitmap(), aspectRatio)
-        } catch (e: CancellationException) {
-            recycleOwnedBitmaps(
-                originalBitmap = originalBitmap,
-                ownsOriginal = ownsOriginal,
-                finalBitmap = finalBitmap,
-                originalRecycled = originalRecycled
-            )
-            throw e
-        } catch (e: OutOfMemoryError) {
-            recycleOwnedBitmaps(
-                originalBitmap = originalBitmap,
-                ownsOriginal = ownsOriginal,
-                finalBitmap = finalBitmap,
-                originalRecycled = originalRecycled
-            )
-            logError("ComicPicImage", "图片处理内存不足: ${e.message}")
-            ImageResultState.Failure("内存不足")
-        } catch (e: Exception) {
-            recycleOwnedBitmaps(
-                originalBitmap = originalBitmap,
-                ownsOriginal = ownsOriginal,
-                finalBitmap = finalBitmap,
-                originalRecycled = originalRecycled
-            )
-            logError("ComicPicImage", "图片处理失败: ${e.stackTraceToString()}")
-            ImageResultState.Failure("图片处理失败：${e.message ?: "未知错误"}")
+            writeAtomically(target) { it.write(bytes) }
+            return
         }
-    }
-
-    private fun recycleUnpublishedSuccess(
-        state: ImageResultState,
-        published: Boolean,
-        ownsBitmap: Boolean
-    ) {
-        if (published || !ownsBitmap || state !is ImageResultState.Success) return
-        state.decodeImageBitmap.asAndroidBitmap().let { bitmap ->
-            if (!bitmap.isRecycled) bitmap.recycle()
-        }
-    }
-
-    private fun recycleOwnedBitmaps(
-        originalBitmap: Bitmap,
-        ownsOriginal: Boolean,
-        finalBitmap: Bitmap?,
-        originalRecycled: Boolean
-    ) {
-        if (
-            finalBitmap != null &&
-            (finalBitmap !== originalBitmap || ownsOriginal) &&
-            !finalBitmap.isRecycled
-        ) {
-            finalBitmap.recycle()
-        }
-        if (
-            ownsOriginal &&
-            !originalRecycled &&
-            finalBitmap !== originalBitmap &&
-            !originalBitmap.isRecycled
-        ) {
-            originalBitmap.recycle()
-        }
-    }
-
-    private suspend fun decodeBitmap(originalBitmap: Bitmap, seed: Int): Bitmap {
-        val naturalWidth = originalBitmap.width
-        val naturalHeight = originalBitmap.height
-        val remainder = naturalHeight % seed
-
-        val decodedBitmap = createBitmap(naturalWidth, naturalHeight)
-        var completed = false
+        val image = loadBitmap(cache, background = true).bitmap
         try {
             currentCoroutineContext().ensureActive()
-            if (NativeStrips.copy(originalBitmap, decodedBitmap, seed)) {
-                currentCoroutineContext().ensureActive()
-                completed = true
-                return decodedBitmap
+            writeAtomically(target) {
+                check(image.compressWebpCompat(WEBP_QUALITY_DOWNLOAD, it)) { "无法写入下载图片" }
             }
-            val canvas = Canvas(decodedBitmap.asImageBitmap())
-            val paint = Paint().apply {
-                this.isAntiAlias = false
-            }
-            val originImageBitmap = originalBitmap.asImageBitmap()
-
-            for (i in 0 until seed) {
-                currentCoroutineContext().ensureActive()
-                var height = naturalHeight / seed
-                var dy = height * i
-                val sy = naturalHeight - height * (i + 1) - remainder
-                if (i == 0) {
-                    height += remainder
-                } else {
-                    dy += remainder
-                }
-
-                val srcOffset = IntOffset(0, sy)
-                val srcSize = IntSize(naturalWidth, height)
-                val destOffset = IntOffset(0, dy)
-                val destSize = IntSize(naturalWidth, height)
-
-                canvas.drawImageRect(
-                    originImageBitmap,
-                    srcOffset,
-                    srcSize,
-                    destOffset,
-                    destSize,
-                    paint
-                )
-            }
-
-            completed = true
-            return decodedBitmap
         } finally {
-            if (!completed && !decodedBitmap.isRecycled) decodedBitmap.recycle()
+            image.recycle()
         }
     }
 
-    /**
-     * 计算图片的纵向分块数，返回 0 表示该图无需解扰。
-     */
-    private fun calculateSeed(pageStr: String): Int =
-        calculateScrambleSeed(aid = scrambleAid, scrambleId = __scrambleId, pageStr = pageStr)
-
-    private fun extractPageFromUrl(): String {
-        return originSrc.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
+    /** A null fetcher denotes an actual local file, not a second network stack. */
+    private suspend fun sourceBytes(background: Boolean): ByteArray {
+        val fetch = imageFetcher ?: return File(originSrc).readBytes()
+        return fetch(background) ?: throw IOException("图片下载失败")
     }
 
-    private suspend fun saveBitmapAsWebp(bitmap: Bitmap, file: File) {
-        withContext(Dispatchers.IO) {
-            val dir = requireNotNull(file.parentFile)
-            check(dir.isDirectory || dir.mkdirs() || dir.isDirectory) { "无法创建阅读缓存目录" }
-            val temp = File.createTempFile("page-", ".tmp", dir)
-            try {
-                FileOutputStream(temp).use { out ->
-                    check(bitmap.compressWebpCompat(WEBP_QUALITY_CACHE, out)) { "阅读缓存编码失败" }
-                }
-                currentCoroutineContext().ensureActive()
-                check(temp.renameTo(file)) { "阅读缓存写入失败" }
-            } finally {
-                temp.delete()
+    private suspend fun gifBytes(cache: CachedPage?, background: Boolean): Pair<ByteArray, Boolean> {
+        cache?.hit?.let { hit ->
+            val stored = try { hit.readBytes() } catch (_: IOException) { null }
+            if (stored != null && hasImageBounds(stored)) {
+                return stored to true
+            }
+            cache.reject()
+        }
+        val raw = sourceBytes(background)
+        check(hasImageBounds(raw)) { "GIF 文件损坏" }
+        return raw to false
+    }
+
+    private fun hasImageBounds(raw: ByteArray): Boolean {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)
+        return opts.outWidth > 0 && opts.outHeight > 0
+    }
+
+    private data class Decoded(val bitmap: Bitmap, val cached: Boolean, val original: ByteArray? = null)
+
+    private suspend fun loadBitmap(cache: CachedPage?, background: Boolean): Decoded {
+        cache?.hit?.let { hit ->
+            val cached = BitmapFactory.decodeFile(hit.absolutePath, bitmapOptions())
+            if (cached != null) {
+                return Decoded(if (imageFetcher == null) cached else restoreIfNeeded(cached), true)
+            }
+            cache.reject()
+        }
+        if (imageFetcher == null) {
+            val local = BitmapFactory.decodeFile(originSrc, bitmapOptions()) ?: throw IOException("无法读取本地图片")
+            return Decoded(restoreIfNeeded(local), false)
+        }
+        // 2.3 WebP entries already have their strips restored. Never pass
+        // them through the raw decoder a second time.
+        cache?.restoredWebp()?.let { legacy ->
+            legacy.hit?.let { hit ->
+                val bitmap = BitmapFactory.decodeFile(hit.absolutePath)
+                if (bitmap != null) return Decoded(bitmap, true)
+                legacy.reject()
             }
         }
+        val bytes = sourceBytes(background)
+        currentCoroutineContext().ensureActive()
+        return Decoded(restoreIfNeeded(decodeBytes(bytes)), false, bytes)
     }
 
-    private fun isGif(): Boolean {
-        return originSrc.substringBefore('?').endsWith(".gif", ignoreCase = true)
+    private suspend fun restoreIfNeeded(src: Bitmap): Bitmap {
+        if (strips <= 1 || strips > src.height) return src
+        var keepSource = false
+        try {
+            currentCoroutineContext().ensureActive()
+            if (NativeStrips.restore(src, strips)) {
+                keepSource = true
+                return src
+            }
+            return restore(src)
+        } finally {
+            if (!keepSource) src.recycle()
+        }
+    }
+
+    private fun bitmapOptions() = BitmapFactory.Options().apply {
+        inMutable = strips > 1
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+        inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
+    }
+
+    private fun decodeBytes(bytes: ByteArray): Bitmap =
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bitmapOptions())
+            ?: throw IOException("解码图片失败")
+
+    private suspend fun restore(source: Bitmap): Bitmap {
+        currentCoroutineContext().ensureActive()
+        val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        var finished = false
+        try {
+            result.density = source.density
+            if (!NativeStrips.copy(source, result, strips)) {
+                // Ineligible pixel formats still use Android's software blit.
+                val canvas = Canvas(result)
+                val paint = Paint().apply { isFilterBitmap = false }
+                val input = Rect()
+                val output = Rect()
+                val step = source.height / strips
+                var y = 0
+                repeat(strips) { i ->
+                    currentCoroutineContext().ensureActive()
+                    val rows = if (i == 0) step + source.height % strips else step
+                    input.set(0, source.height - y - rows, source.width, source.height - y)
+                    output.set(0, y, source.width, y + rows)
+                    canvas.drawBitmap(source, input, output, paint)
+                    y += rows
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            finished = true
+            return result
+        } finally {
+            if (!finished) result.recycle()
+        }
     }
 }

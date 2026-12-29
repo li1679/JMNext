@@ -2,6 +2,7 @@ package com.par9uet.jm.core.designsystem.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /** 等宽数字字形 */
@@ -19,8 +20,11 @@ val AppTypography: Typography = Typography().run {
         displayMedium = displayMedium.tabular(),
         displaySmall = displaySmall.tabular(),
 
-        titleLarge = titleLarge.copy(lineHeight = 30.sp),
-        titleMedium = titleMedium.copy(lineHeight = 24.sp),
+        headlineMedium = headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.45).sp),
+        headlineSmall = headlineSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.25).sp),
+        titleLarge = titleLarge.copy(fontWeight = FontWeight.SemiBold, lineHeight = 30.sp),
+        titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold, lineHeight = 24.sp),
+        titleSmall = titleSmall.copy(fontWeight = FontWeight.SemiBold, lineHeight = 21.sp),
 
         bodyLarge = bodyLarge.copy(lineHeight = 26.sp),
         bodyMedium = bodyMedium.copy(lineHeight = 22.sp),
@@ -28,6 +32,6 @@ val AppTypography: Typography = Typography().run {
 
         labelLarge = labelLarge.tabular(),
         labelMedium = labelMedium.tabular(),
-        labelSmall = labelSmall.tabular(),
+        labelSmall = labelSmall.tabular().copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.1.sp),
     )
 }

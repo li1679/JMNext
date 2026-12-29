@@ -1,23 +1,17 @@
 package com.par9uet.jm.ui.feature.home
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -25,28 +19,23 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Password
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,214 +44,216 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.par9uet.jm.core.designsystem.component.TabSkeleton
+import com.par9uet.jm.core.designsystem.liquid.LocalMotionPolicy
+import com.par9uet.jm.core.designsystem.liquid.jellyPress
+import com.par9uet.jm.core.designsystem.liquid.liquidGlass
+import com.par9uet.jm.core.model.HomeComicSwiperItem
 import com.par9uet.jm.data.storage.LocalSettingManager
+import com.par9uet.jm.data.repository.nativecore.NativeCore
 import com.par9uet.jm.domain.store.UserManager
 import com.par9uet.jm.navigation.LocalMainNavController
 import com.par9uet.jm.ui.component.Comic
 import com.par9uet.jm.ui.component.ComicSkeleton
+import com.par9uet.jm.ui.component.LiquidChoices
 import com.par9uet.jm.ui.component.adaptiveComicGridCells
+import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinActivityViewModel
-
-private const val TEXT_DISCOVER = "\u53d1\u73b0\u6f2b\u753b"
-private const val TEXT_FEATURED = "\u7cbe\u9009\u63a8\u8350"
-private const val TEXT_SEARCH_HINT = "\u641c\u7d22\u4f5c\u54c1\u3001\u4f5c\u8005\u6216 tag"
-private const val TEXT_WEEKLY = "\u6bcf\u5468"
-private const val TEXT_DOWNLOAD = "\u4e0b\u8f7d"
-private const val TEXT_SIGN = "\u7b7e\u5230"
-private const val TEXT_EXTRACT = "\u63d0\u53d6"
 
 @Composable
 fun HomeScreen(
     comicViewModel: ComicViewModel = koinActivityViewModel(),
     userManager: UserManager = getKoin().get(),
-    localSettingManager: LocalSettingManager = getKoin().get()
+    localSettingManager: LocalSettingManager = getKoin().get(),
 ) {
-    val mainNavController = LocalMainNavController.current
-    val homeComicState by comicViewModel.homeComicState.collectAsStateWithLifecycle()
+    val nav = LocalMainNavController.current
+    // Capture this composition's revision: the old effect's finally must not
+    // pause the next account after sourceRevision changes.
+    val sourceVersion = NativeCore.sourceRevision.collectAsStateWithLifecycle().value
+    val feed = comicViewModel.homeComicState.collectAsStateWithLifecycle()
+    // Never show another session's rows while the local snapshot is being opened.
+    val state = feed.value.takeIf { it.sourceVersion == sourceVersion }
+        ?: ComicViewModel.HomeComicUIState(sourceVersion = sourceVersion)
     val isLogin by userManager.isLoginState.collectAsStateWithLifecycle()
     val localSetting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
-    val onSearch = {
-        // 搜索 ViewModel 是 Activity 级别的，首页入口代表新的搜索会话。
-        comicViewModel.clearSearchState()
-        mainNavController.navigate("comicSearch")
+    val columns = remember(localSetting.homeGridColumns) { adaptiveComicGridCells(localSetting.homeGridColumns) }
+    val expressive = LocalMotionPolicy.current.expressive
+    val scope = rememberCoroutineScope()
+    val sections = state.list
+    val ids = remember(sections) { sections.map { it.id } }
+    // A shelf patch normally changes only cards. Reuse the tab list so the entire
+    // scrollable indicator and all of its gesture handlers can skip recomposition.
+    val titles by remember(feed) {
+        derivedStateOf(structuralEqualityPolicy()) { feed.value.list.map { it.title } }
     }
-    val onDownload = { mainNavController.navigate("download") }
-    val onRecommend = { mainNavController.navigate("comicRecommend") }
-    val onExtract = { mainNavController.navigate("extractCode") }
-    val onSign = {
-        if (isLogin) {
-            mainNavController.navigate("sign")
-        } else {
-            mainNavController.navigate("login")
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val pager = rememberPagerState(
+        initialPage = ids.indexOf(selectedId).coerceAtLeast(0),
+        pageCount = { sections.size },
+    )
+    val gridStates = rememberSaveableStateHolder()
+    var visibleId by remember(sourceVersion) { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(comicViewModel, lifecycle, sourceVersion) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (sourceVersion != NativeCore.sourceRevision.value) return@repeatOnLifecycle
+            comicViewModel.ensureHomeComic(sourceVersion)
+            try {
+                // Open is disk-only. Don't race auto-login by starting a guest connection.
+                userManager.awaitRestored()
+                snapshotFlow { visibleId }.collect { id ->
+                    if (id != null && sourceVersion == NativeCore.sourceRevision.value) {
+                        comicViewModel.selectHomeSection(id)
+                    }
+                }
+            } finally {
+                comicViewModel.pauseHomeComic(sourceVersion)
+            }
+        }
+    }
+    // Arrival of a neighbouring shelf must not re-create a pager or discard the current grid.
+    val firstReady = sections.firstOrNull { it.list.isNotEmpty() }?.id
+    LaunchedEffect(ids, firstReady, sourceVersion) {
+        if (ids.isEmpty()) return@LaunchedEffect
+        val index = ids.indexOf(selectedId ?: firstReady).coerceAtLeast(0)
+        if (!pager.isScrollInProgress && index != pager.currentPage) {
+            // A gesture may cancel restoration, but must not cancel the page observer.
+            launch { pager.scrollToPage(index) }.join()
+        }
+        snapshotFlow { if (pager.isScrollInProgress) null else pager.settledPage }.collect { page ->
+            if (page == null) return@collect
+            ids.getOrNull(page)?.let { id ->
+                // Don't pin the placeholder if another shelf becomes readable first.
+                if (firstReady != null || page != 0) selectedId = id
+                visibleId = id
+            }
         }
     }
 
-    // 只在首次进入或数据源变更时请求；从其它页面返回不重新拉取
-    LaunchedEffect(Unit) {
-        comicViewModel.ensureHomeComic()
-    }
-
-    val categories = homeComicState.list
-    var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var headerOffset by rememberSaveable { mutableFloatStateOf(0f) }
-    OnTabScrollToTop("home") { headerOffset = 0f }
     var headerHeight by remember { mutableIntStateOf(0) }
     var viewportHeight by remember { mutableIntStateOf(0) }
     var tabsHeight by remember { mutableIntStateOf(0) }
+    OnTabScrollToTop("home") { headerOffset = 0f }
     val minimumContentHeight = with(LocalDensity.current) { 96.dp.roundToPx() }
-    val chipsScrollState = rememberScrollState()
-    val gridStates = rememberSaveableStateHolder()
-    val nestedScrollConnection = remember(minimumContentHeight) {
+    val scroll = remember(minimumContentHeight) {
         object : NestedScrollConnection {
             private fun consume(delta: Float): Offset {
-                val expandedHeight = minOf(
+                val limit = minOf(
                     headerHeight,
                     (viewportHeight - tabsHeight - minimumContentHeight).coerceAtLeast(0),
                 ).toFloat()
-                val previous = headerOffset.coerceIn(-expandedHeight, 0f)
-                headerOffset = (previous + delta).coerceIn(-expandedHeight, 0f)
+                val previous = headerOffset.coerceIn(-limit, 0f)
+                headerOffset = (previous + delta).coerceIn(-limit, 0f)
                 return Offset(0f, headerOffset - previous)
             }
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
-                if (available.y < 0f) consume(available.y) else Offset.Zero
+                if (available.y < 0) consume(available.y) else Offset.Zero
 
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset = if (available.y > 0f) consume(available.y) else Offset.Zero
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                if (available.y > 0) consume(available.y) else Offset.Zero
         }
     }
-
-    // Recreate only the pager when category order changes; restore by category ID.
-    key(categories.map { it.id }) {
-        val pagerState = rememberPagerState(
-            initialPage = categories.indexOfFirst { it.id == selectedCategoryId }.coerceAtLeast(0),
-            pageCount = { categories.size },
-        )
-        val scope = rememberCoroutineScope()
-        val contentAlpha = remember { Animatable(1f) }
-        var selectionJob by remember { mutableStateOf<Job?>(null) }
-        LaunchedEffect(pagerState.settledPage) {
-            categories.getOrNull(pagerState.settledPage)?.let { selectedCategoryId = it.id }
+    HomeLayout(
+        modifier = Modifier.fillMaxSize().onSizeChanged { viewportHeight = it.height },
+        headerOffset = { headerOffset },
+        header = {
+            HomeHeader(
+                modifier = Modifier.onSizeChanged { headerHeight = it.height },
+                onSearch = {
+                    comicViewModel.clearSearchState()
+                    nav.navigate("comicSearch") { launchSingleTop = true }
+                },
+                onRecommend = { nav.navigate("comicRecommend") },
+                onDownload = { nav.navigate("download") },
+                onSign = { nav.navigate(if (isLogin) "sign" else "login") },
+                onExtract = { nav.navigate("extractCode") },
+            )
+        },
+        tabs = {
+            Box(Modifier.fillMaxWidth().onSizeChanged { tabsHeight = it.height }.padding(horizontal = 12.dp)) {
+                if (sections.isEmpty() && state.isLoading) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) { repeat(4) { TabSkeleton(it) } }
+                } else if (sections.isNotEmpty()) {
+                    LiquidChoices(
+                        labels = titles,
+                        selectedIndex = pager.currentPage,
+                        prominent = true,
+                        onSelect = { index ->
+                            if (index != pager.currentPage || pager.isScrollInProgress) {
+                                scope.launch {
+                                    if (expressive && abs(index - pager.currentPage) == 1) {
+                                        pager.animateScrollToPage(index)
+                                    } else pager.scrollToPage(index)
+                                }
+                            }
+                        },
+                    )
+                }
+            }
         }
-
-        HomeLayout(
-            modifier = Modifier.fillMaxSize().onSizeChanged { viewportHeight = it.height },
-            headerOffset = { headerOffset },
-            header = {
-                Column(
-                    Modifier.onSizeChanged { headerHeight = it.height }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    HomeHeader("", onSearch, onDownload, onRecommend, onExtract, onSign)
-                }
-            },
-            tabs = {
-                Column(
-                    Modifier.fillMaxWidth().onSizeChanged { tabsHeight = it.height }
-                        .padding(horizontal = 16.dp),
-                ) {
-                    if (categories.isEmpty() && homeComicState.isLoading) {
-                        Row(
-                            Modifier.fillMaxWidth().height(48.dp).horizontalScroll(chipsScrollState),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            repeat(6) { TabSkeleton(it) }
-                        }
-                    } else {
-                        HomeCategoryChips(
-                            categories = categories.map { it.title },
-                            selectedIndex = pagerState.currentPage,
-                            onSelect = { index ->
-                                if (index != pagerState.currentPage || pagerState.isScrollInProgress) {
-                                    selectionJob?.cancel()
-                                    selectionJob = scope.launch {
-                                        try {
-                                            pagerState.scrollToPage(index)
-                                            contentAlpha.snapTo(0.65f)
-                                            contentAlpha.animateTo(1f, tween(150))
-                                        } finally {
-                                            contentAlpha.snapTo(1f)
-                                        }
-                                    }
-                                }
-                            },
-                            scrollState = chipsScrollState,
-                        )
-                    }
-                    HorizontalDivider()
-                }
-            },
+    ) {
+        PullToRefreshBox(
+            modifier = Modifier.fillMaxSize(),
+            isRefreshing = state.isLoading && sections.isNotEmpty(),
+            onRefresh = comicViewModel::refreshHomeComic,
         ) {
-            PullToRefreshBox(
-                modifier = Modifier.fillMaxSize(),
-                isRefreshing = homeComicState.isLoading && categories.isNotEmpty(),
-                onRefresh = comicViewModel::refreshHomeComic,
-            ) {
-                Box(Modifier.fillMaxSize().nestedScroll(nestedScrollConnection)) {
-                    if (categories.isEmpty()) {
-                        HomeComicGrid(
-                            columns = adaptiveComicGridCells(localSetting.homeGridColumns),
-                            comicList = emptyList(),
-                            isLoading = homeComicState.isLoading,
-                            error = if (homeComicState.isError) homeComicState.errorMsg ?: "加载失败" else null,
-                            onRetry = comicViewModel::refreshHomeComic,
-                        )
-                    } else {
-                        Column(Modifier.fillMaxSize()) {
-                            if (homeComicState.isError) {
-                                Text(
-                                    text = homeComicState.errorMsg ?: "刷新失败",
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            HorizontalPager(
-                                state = pagerState,
-                                key = { categories[it].id },
-                                modifier = Modifier.weight(1f).graphicsLayer {
-                                    alpha = contentAlpha.value
-                                },
-                            ) { page ->
-                                val category = categories[page]
-                                gridStates.SaveableStateProvider(category.id) {
-                                    Column {
-                                        category.errorMessage?.let { message ->
-                                            Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
-                                            Button(onClick = comicViewModel::refreshHomeComic) { Text("重试") }
-                                        }
-                                        HomeComicGrid(
-                                            scrollToTopEnabled = page == pagerState.currentPage,
-                                            columns = adaptiveComicGridCells(localSetting.homeGridColumns),
-                                            comicList = category.list,
-                                        )
-                                    }
+            Box(Modifier.fillMaxSize().nestedScroll(scroll)) {
+                if (sections.isEmpty()) {
+                    ShelfGrid(columns, null, state.isLoading, state.errorMsg, true, comicViewModel::refreshHomeComic)
+                } else HorizontalPager(state = pager, key = { ids[it] }) { index ->
+                    val section = sections[index]
+                    gridStates.SaveableStateProvider(section.id) {
+                        Box(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                if (expressive) {
+                                    // Fold only the visible page surfaces around their shared edge.
+                                    val delta = ((pager.currentPage - index) + pager.currentPageOffsetFraction)
+                                        .coerceIn(-1f, 1f)
+                                    transformOrigin = TransformOrigin(if (delta > 0) 1f else 0f, 0.5f)
+                                    rotationY = -delta * 9f
+                                    cameraDistance = 32f * density
+                                    scaleY = 1f - abs(delta) * 0.026f
                                 }
                             }
+                        ) {
+                            ShelfGrid(
+                                columns, section,
+                                loading = section.pending && section.list.isEmpty(),
+                                error = section.errorMessage ?: state.errorMsg,
+                                active = index == pager.currentPage,
+                                retry = comicViewModel::refreshHomeComic,
+                            )
                         }
                     }
                 }
@@ -288,85 +279,65 @@ private fun HomeLayout(
         },
     ) { measurables, constraints ->
         val loose = constraints.copy(minHeight = 0)
-        val headerPlaceable = measurables[0].measure(loose)
-        val tabsPlaceable = measurables[1].measure(loose)
-        // Short windows start partly collapsed so the list remains reachable.
-        val expandedHeight = minOf(
-            headerPlaceable.height,
-            (constraints.maxHeight - tabsPlaceable.height - 96.dp.roundToPx()).coerceAtLeast(0),
-        )
-        val offset = headerOffset().roundToInt().coerceIn(-expandedHeight, 0)
-        val contentTop = expandedHeight + offset + tabsPlaceable.height
-        val contentHeight = (constraints.maxHeight - contentTop).coerceAtLeast(0)
-        val contentPlaceable = measurables[2].measure(
-            constraints.copy(minHeight = contentHeight, maxHeight = contentHeight),
-        )
+        val masthead = measurables[0].measure(loose)
+        val choices = measurables[1].measure(loose)
+        val expanded = minOf(masthead.height, (constraints.maxHeight - choices.height - 96.dp.roundToPx()).coerceAtLeast(0))
+        val offset = headerOffset().roundToInt().coerceIn(-expanded, 0)
+        val contentTop = expanded + offset + choices.height
+        val height = (constraints.maxHeight - contentTop).coerceAtLeast(0)
+        val grid = measurables[2].measure(constraints.copy(minHeight = height, maxHeight = height))
         layout(constraints.maxWidth, constraints.maxHeight) {
-            headerPlaceable.placeRelative(0, expandedHeight - headerPlaceable.height + offset)
-            tabsPlaceable.placeRelative(0, expandedHeight + offset)
-            contentPlaceable.placeRelative(0, contentTop)
+            masthead.placeRelative(0, expanded - masthead.height + offset)
+            choices.placeRelative(0, expanded + offset)
+            grid.placeRelative(0, contentTop)
         }
     }
 }
 
 @Composable
-private fun HomeComicGrid(
+private fun ShelfGrid(
     columns: GridCells,
-    comicList: List<com.par9uet.jm.core.model.Comic>,
-    isLoading: Boolean = false,
-    error: String? = null,
-    onRetry: () -> Unit = {},
-    scrollToTopEnabled: Boolean = true,
+    section: HomeComicSwiperItem?,
+    loading: Boolean,
+    error: String?,
+    active: Boolean,
+    retry: () -> Unit,
 ) {
-    val gridState = rememberLazyGridState()
-    OnTabScrollToTop("home", scrollToTopEnabled) { gridState.animateScrollToItem(0) }
+    val grid = rememberLazyGridState()
+    val items = section?.list.orEmpty()
+    OnTabScrollToTop("home", active) { grid.animateScrollToItem(0) }
     LazyVerticalGrid(
         modifier = Modifier.fillMaxSize(),
         columns = columns,
-        state = gridState,
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Top),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp)
+        state = grid,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = LocalDockInset.current + 12.dp),
     ) {
-        if (isLoading) {
-            items(18, key = { "skeleton-$it" }) {
-                ComicSkeleton()
-            }
-        }
-        if (error != null) {
+        if (!error.isNullOrBlank()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(
-                    Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    Modifier.fillMaxWidth().padding(vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(error, color = MaterialTheme.colorScheme.error)
-                    Button(onClick = onRetry) { Text("重试") }
+                    Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    Button(onClick = retry) { Text("重新加载") }
                 }
             }
         }
-        items(items = comicList, key = { it.id }) {
-            Comic(it)
+        if (loading) {
+            items(18, key = { "skeleton-$it" }, contentType = { "placeholder" }) { ComicSkeleton() }
         }
-        if (comicList.isEmpty() && !isLoading && error == null) {
+        items(items, key = { it.id }, contentType = { "cover" }) { Comic(it) }
+        if (items.isEmpty() && !loading && error.isNullOrBlank()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
+                    Modifier.fillMaxWidth().padding(vertical = 36.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                    )
-                    Text(
-                        text = "暂无漫画",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("暂无作品", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = retry) { Text("刷新") }
                 }
             }
         }
@@ -375,165 +346,61 @@ private fun HomeComicGrid(
 
 @Composable
 private fun HomeHeader(
-    categoryTitle: String,
+    modifier: Modifier,
     onSearch: () -> Unit,
     onDownload: () -> Unit,
     onRecommend: () -> Unit,
     onExtract: () -> Unit,
-    onSign: () -> Unit
+    onSign: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        // 标题直接坐在页面底色上，不套彩色容器：
-        // 首屏最显眼的位置留给内容，层级由字号、字重和留白建立。
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val colors = MaterialTheme.colorScheme
+    val short = LocalConfiguration.current.screenHeightDp < 340
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = TEXT_DISCOVER,
+                "JMNext", Modifier.weight(1f).padding(start = 2.dp),
                 style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                fontWeight = FontWeight.ExtraBold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = categoryTitle.ifBlank { TEXT_FEATURED },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (short) IconButton(onClick = onSearch, modifier = Modifier.jellyPress()) {
+                Icon(Icons.Rounded.Search, "搜索")
+            }
+            TextButton(onClick = onRecommend, modifier = Modifier.jellyPress()) {
+                Icon(Icons.Rounded.AutoStories, null, Modifier.size(19.dp))
+                Text("周刊", Modifier.padding(start = 5.dp))
+            }
+            IconButton(onClick = onDownload, modifier = Modifier.jellyPress()) {
+                Icon(Icons.Rounded.Download, "下载中心")
+            }
+            IconButton(onClick = onSign, modifier = Modifier.jellyPress()) {
+                Icon(Icons.Rounded.EventAvailable, "每日签到")
+            }
+            if (short) IconButton(onClick = onExtract, modifier = Modifier.jellyPress()) {
+                Icon(Icons.Rounded.Pin, "提取编号")
+            }
         }
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(MaterialTheme.shapes.medium)
-                .clickable(onClick = onSearch),
-            color = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        if (!short) Row(
+            Modifier.align(Alignment.CenterHorizontally).padding(top = 9.dp).widthIn(max = 820.dp)
+                .fillMaxWidth().liquidGlass(26.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp),
+                Modifier.weight(1f).jellyPress().clickable(onClick = onSearch)
+                    .heightIn(min = 52.dp).padding(start = 17.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Icon(Icons.Rounded.Search, null, tint = colors.primary)
                 Text(
-                    modifier = Modifier.weight(1f),
-                    text = TEXT_SEARCH_HINT,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    "搜索作品、作者或编号", color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeQuickAction(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Default.Star,
-                label = TEXT_WEEKLY,
-                onClick = onRecommend
-            )
-            HomeQuickAction(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Default.Password,
-                label = TEXT_EXTRACT,
-                onClick = onExtract
-            )
-            HomeQuickAction(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Default.Download,
-                label = TEXT_DOWNLOAD,
-                onClick = onDownload
-            )
-            HomeQuickAction(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Default.CalendarMonth,
-                label = TEXT_SIGN,
-                onClick = onSign
-            )
-        }
-    }
-}
-
-/** 首页分类按钮区 */
-@Composable
-private fun HomeCategoryChips(
-    categories: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    scrollState: ScrollState
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(scrollState),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        categories.forEachIndexed { index, title ->
-            key(title) {
-                val bringIntoViewRequester = remember { BringIntoViewRequester() }
-                LaunchedEffect(selectedIndex) {
-                    if (selectedIndex == index) bringIntoViewRequester.bringIntoView()
-                }
-                FilterChip(
-                    modifier = Modifier.bringIntoViewRequester(bringIntoViewRequester),
-                    selected = selectedIndex == index,
-                    onClick = { onSelect(index) },
-                    label = {
-                        Text(
-                            text = title,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                )
+            IconButton(onClick = onExtract, modifier = Modifier.padding(end = 4.dp).jellyPress()) {
+                Icon(Icons.Rounded.Pin, "提取编号", tint = colors.onSurface)
             }
-        }
-    }
-}
-
-@Composable
-private fun HomeQuickAction(
-    modifier: Modifier = Modifier,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = modifier
-            .height(46.dp)
-            .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelLarge
-            )
         }
     }
 }

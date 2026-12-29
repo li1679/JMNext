@@ -1,583 +1,378 @@
 package com.par9uet.jm.ui.feature.user
 
-import com.par9uet.jm.navigation.LocalMainNavController
-
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bookmarks
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import com.par9uet.jm.ui.feature.home.OnTabScrollToTop
-import com.par9uet.jm.core.model.TagFilterLogic
+import com.par9uet.jm.core.designsystem.component.SelectDialog
+import com.par9uet.jm.core.designsystem.component.SelectOption
+import com.par9uet.jm.core.designsystem.liquid.*
+import com.par9uet.jm.core.model.CollectComicOrderFilter
+import com.par9uet.jm.data.storage.LocalSettingManager
+import com.par9uet.jm.domain.store.UserManager
+import com.par9uet.jm.navigation.LocalMainNavController
 import com.par9uet.jm.ui.component.Comic
+import com.par9uet.jm.ui.component.CommonScaffold
 import com.par9uet.jm.ui.component.PullRefreshAndLoadMoreGrid
 import com.par9uet.jm.ui.component.adaptiveComicGridCells
-import com.par9uet.jm.data.storage.LocalSettingManager
+import com.par9uet.jm.ui.feature.home.OnTabScrollToTop
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinActivityViewModel
 
-// 收藏夹切换 Chip
-@Composable
-private fun FolderChip(
-    folderName: String,
-    isSelected: Boolean,
-    isAll: Boolean = false,
-    onClick: () -> Unit,
-) {
-    FilterChip(
-        selected = isSelected,
-        onClick = onClick,
-        label = { Text(folderName) },
-        leadingIcon = {
-            Icon(
-                imageVector = if (isAll) Icons.Rounded.Bookmarks else Icons.Rounded.Folder,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    )
-}
+private enum class Sheet { Order, Filter, Manage, Create, Rename, Delete, Move, Uncollect }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UserCollectComicScreen(
     userViewModel: UserViewModel = koinActivityViewModel(),
     useScaffold: Boolean = true,
     localSettingManager: LocalSettingManager = getKoin().get(),
 ) {
-    val navController = LocalMainNavController.current
-    val collectComicLazyPagingItems = userViewModel.collectComicPager.collectAsLazyPagingItems()
-    val gridState = rememberLazyGridState()
-    OnTabScrollToTop("collect", enabled = !useScaffold) { gridState.animateScrollToItem(0) }
-    val collectComicFilter by userViewModel.collectComicFilter.collectAsStateWithLifecycle()
-    val tagCountMap by userViewModel.collectTagCounts.collectAsStateWithLifecycle()
-    val authorCountMap by userViewModel.collectAuthorCounts.collectAsStateWithLifecycle()
-    val selectedFolderId by userViewModel.selectedFolderId.collectAsStateWithLifecycle()
-    val folderList by userViewModel.folderList.collectAsStateWithLifecycle()
-    val collectEditState by userViewModel.collectEditState.collectAsStateWithLifecycle()
-    val localSetting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
-    var draftSelectedTags by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var draftSelectedAuthors by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var draftTagLogic by remember { mutableStateOf(TagFilterLogic.AND) }
-    var showFilterDialog by remember { mutableStateOf(false) }
-
-    var showCreateFolderDialog by remember { mutableStateOf(false) }
-    var newFolderName by remember { mutableStateOf("") }
-    var actionFolderId by remember { mutableStateOf<String?>(null) }
-    var actionFolderName by remember { mutableStateOf("") }
-    var showFolderManageSheet by remember { mutableStateOf(false) }
-    var showRenameDialog by remember { mutableStateOf(false) }
-    var renameFolderName by remember { mutableStateOf("") }
-    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
-    var showMoveFolderDialog by remember { mutableStateOf(false) }
-    var showDeleteCollectConfirmDialog by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = collectEditState.editing) {
-        userViewModel.clearCollectSelection()
-    }
-    DisposableEffect(userViewModel) {
-        onDispose { userViewModel.clearCollectSelection() }
-    }
-
-    val folders = remember(folderList) {
-        val result = linkedMapOf<String, String>()
-        result["0"] = folderList["0"] ?: "全部"
-        folderList.filterKeys { it != "0" }.forEach { (id, name) -> result[id] = name }
-        result
-    }
-
-    val selectedComics: List<com.par9uet.jm.core.model.Comic> = remember(collectComicLazyPagingItems.itemSnapshotList, collectEditState.selectedComicIds) {
-        collectComicLazyPagingItems.itemSnapshotList.filterNotNull().filter { it.id in collectEditState.selectedComicIds }
-    }
-
-    // 当前激活的筛选项数量，用于在筛选按钮上展示
-    val activeFilterCount = collectComicFilter.selectedTags.size + collectComicFilter.selectedAuthors.size
-
-    // 只在首次进入时统计；排序、收藏夹切换与收藏变更会各自触发重算
-    LaunchedEffect(Unit) {
-        userViewModel.ensureCollectMeta()
-    }
-
-    val header: @Composable () -> Unit = {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    modifier = Modifier.weight(1f),
-                    value = collectComicFilter.searchText,
-                    onValueChange = { userViewModel.updateCollectSearchText(it) },
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            text = "搜索漫画名 / 作者 / 标签",
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        if (collectComicFilter.searchText.isNotEmpty()) {
-                            IconButton(onClick = { userViewModel.updateCollectSearchText("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "清除")
-                            }
-                        }
-                    },
-                    shape = MaterialTheme.shapes.large,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary
-                    )
-                )
-                IconButton(
-                    onClick = {
-                        draftSelectedTags = collectComicFilter.selectedTags
-                        draftSelectedAuthors = collectComicFilter.selectedAuthors
-                        draftTagLogic = collectComicFilter.tagLogic
-                        showFilterDialog = true
-                    },
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.FilterList,
-                        contentDescription = "筛选",
-                        modifier = Modifier.size(22.dp),
-                        tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+    val account by getKoin().get<UserManager>().userState.collectAsStateWithLifecycle()
+    if ((account.data?.id ?: 0) <= 0) {
+        val nav = LocalMainNavController.current
+        val signedOut: @Composable () -> Unit = {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (account.isLoading) CircularProgressIndicator()
+                else Button(
+                    onClick = { nav.navigate("login") { launchSingleTop = true } },
+                    modifier = Modifier.jellyPress()
+                ) { Text("登录后查看收藏") }
             }
+        }
+        if (useScaffold) CommonScaffold("我的收藏", content = signedOut) else signedOut()
+        return
+    }
+    val pages = userViewModel.collectComicPager.collectAsLazyPagingItems()
+    val grid = rememberLazyGridState()
+    val filter by userViewModel.collectComicFilter.collectAsStateWithLifecycle()
+    val order by userViewModel.collectOrder.collectAsStateWithLifecycle()
+    val current by userViewModel.selectedFolderId.collectAsStateWithLifecycle()
+    val rawFolders by userViewModel.folderList.collectAsStateWithLifecycle()
+    val editing by userViewModel.collectEditState.collectAsStateWithLifecycle()
+    val local by localSettingManager.localSettingState.collectAsStateWithLifecycle()
+    val focus = LocalFocusManager.current
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
+    var folderKey by remember { mutableStateOf("") }
+    var folderName by remember { mutableStateOf("") }
+    val folders = remember(rawFolders) {
+        linkedMapOf("0" to "全部").apply { putAll(rawFolders) }
+    }
+    val selected = if (editing.editing) {
+        remember(pages.itemSnapshotList, editing.selectedComicIds) {
+            pages.itemSnapshotList.items.filter { it.id in editing.selectedComicIds }
+        }
+    } else emptyList()
+    fun close() { sheet = null }
+    fun open(dialog: Sheet) {
+        focus.clearFocus()
+        if (dialog == Sheet.Filter) userViewModel.refreshCollectTagCounts()
+        sheet = dialog
+    }
+    fun changeFolder(id: String) {
+        val target = id.toIntOrNull() ?: return
+        if (current != target) {
+            userViewModel.clearCollectSelection()
+            userViewModel.changeFolder(target)
+        }
+        close()
+    }
 
-            // 收藏夹切换栏
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                folders.forEach { (folderId, folderName) ->
-                    key(folderId) {
-                        FolderChip(
-                            folderName = folderName,
-                            isSelected = selectedFolderId == folderId.toIntOrNull(),
-                            isAll = folderId == "0",
-                            onClick = {
-                                userViewModel.changeFolder(folderId.toIntOrNull() ?: 0)
-                            }
-                        )
-                    }
-                }
-                IconButton(onClick = {
-                    newFolderName = ""
-                    showCreateFolderDialog = true
-                }) {
-                    Icon(Icons.Rounded.Add, contentDescription = "新建收藏夹", modifier = Modifier.size(20.dp))
-                }
-                IconButton(onClick = { showFolderManageSheet = true }) {
-                    Icon(Icons.Rounded.Folder, contentDescription = "管理收藏夹", modifier = Modifier.size(20.dp))
-                }
-            }
-
-            HorizontalDivider()
+    OnTabScrollToTop("collect", enabled = !useScaffold) { grid.animateScrollToItem(0) }
+    BackHandler(enabled = editing.editing) { userViewModel.clearCollectSelection() }
+    DisposableEffect(userViewModel) { onDispose { userViewModel.clearCollectSelection() } }
+    LaunchedEffect(Unit) { userViewModel.ensureCollectMeta() }
+    // 不要在返回收藏页时重置滚动位置。
+    var previous by remember { mutableStateOf(Triple(current, order, filter)) }
+    LaunchedEffect(current, order, filter) {
+        val now = Triple(current, order, filter)
+        if (now != previous) {
+            previous = now
+            grid.scrollToItem(0)
         }
     }
-    val mainContent: @Composable () -> Unit = {
-                PullRefreshAndLoadMoreGrid(
-                    modifier = Modifier.fillMaxSize(),
-                    state = gridState,
-                    header = header,
-                    lazyPagingItems = collectComicLazyPagingItems,
-                    key = { it.id },
-                    columns = adaptiveComicGridCells(localSetting.collectGridColumns),
-                    verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Top),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(14.dp)
-                ) { comic ->
-                    Comic(
-                        comic = comic,
-                        editing = collectEditState.editing,
-                        selected = comic.id in collectEditState.selectedComicIds,
-                        onLongClick = {
-                            if (collectEditState.editing) {
-                                userViewModel.toggleCollectSelected(comic.id)
-                            } else {
-                                userViewModel.enterCollectEdit(comic.id)
-                            }
-                        },
-                        onToggleSelected = {
-                            userViewModel.toggleCollectSelected(comic.id)
-                        },
-                        onBeforeOpenDetail = {
-                            userViewModel.clearCollectSelection()
-                        }
-                    )
-                }
-    }
 
-    // 编辑模式下的底部工具栏
-    val editBar: @Composable () -> Unit = {
-        if (collectEditState.editing) {
-            CollectEditBottomAppBar(
-                selectedCount = collectEditState.selectedComicIds.size,
-                onClose = userViewModel::clearCollectSelection,
-                onCache = { userViewModel.cacheCollectedComics(selectedComics) },
-                onDelete = { showDeleteCollectConfirmDialog = true },
-                onMove = { showMoveFolderDialog = true }
+    val body: @Composable () -> Unit = {
+        PullRefreshAndLoadMoreGrid(
+            modifier = Modifier.fillMaxSize(), state = grid,
+            header = {
+                CollectionHeader(
+                    filter = filter, queryChanged = userViewModel::updateCollectSearchText,
+                    order = order, folders = folders, current = current, changeFolder = ::changeFolder,
+                    onOpen = ::open, enabled = !editing.editing
+                )
+            },
+            lazyPagingItems = pages, key = { it.id },
+            columns = adaptiveComicGridCells(local.collectGridColumns),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Top),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(14.dp),
+            enablePullRefresh = !editing.editing,
+            onRefresh = userViewModel::refreshCollection,
+            emptyMessage = if (filter.searchText.isNotEmpty() || filter.selectedTags.isNotEmpty() || filter.selectedAuthors.isNotEmpty())
+                "没有符合条件的收藏" else "这个收藏夹还是空的",
+            skeleton = { com.par9uet.jm.ui.component.ComicSkeleton(Modifier.fillMaxWidth()) }
+        ) { comic ->
+            Comic(
+                comic = comic,
+                editing = editing.editing,
+                selected = comic.id in editing.selectedComicIds,
+                onLongClick = {
+                    if (editing.editing) userViewModel.toggleCollectSelected(comic.id)
+                    else userViewModel.enterCollectEdit(comic.id)
+                },
+                onToggleSelected = { userViewModel.toggleCollectSelected(comic.id) },
+                onBeforeOpenDetail = userViewModel::clearCollectSelection
             )
         }
     }
-
-    if (useScaffold) {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "我的收藏",
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = { navController.popBackStack() }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "返回"
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                    )
-                )
-            },
-            bottomBar = { editBar() }
-        ) { innerPadding ->
-            Box(modifier = Modifier.padding(innerPadding)) {
-                mainContent()
-            }
+    val editBar: @Composable () -> Unit = {
+        if (editing.editing) {
+            CollectEditBottomAppBar(
+                selectedCount = selected.size,
+                onClose = userViewModel::clearCollectSelection,
+                onCache = { userViewModel.cacheCollectedComics(selected) },
+                onDelete = { open(Sheet.Uncollect) },
+                onMove = { open(Sheet.Move) }
+            )
         }
+    }
+    if (useScaffold) {
+        CommonScaffold(
+            title = "我的收藏",
+            onNavigateBack = if (editing.editing) userViewModel::clearCollectSelection else null,
+            bottomBar = editBar, content = body
+        )
     } else {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.weight(1f)) {
-                mainContent()
-            }
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) { body() }
             editBar()
         }
     }
 
-    if (showFilterDialog) {
-        FilterDialog(
-            tagCountMap = tagCountMap,
-            authorCountMap = authorCountMap,
-            draftSelectedTags = draftSelectedTags,
-            draftSelectedAuthors = draftSelectedAuthors,
-            draftTagLogic = draftTagLogic,
-            onTagToggle = { tag ->
-                draftSelectedTags = if (tag in draftSelectedTags) {
-                    draftSelectedTags - tag
-                } else {
-                    draftSelectedTags + tag
-                }
+    when (sheet) {
+        null -> Unit
+        Sheet.Order -> SelectDialog(
+            title = "收藏排序", value = order.value,
+            selectOptionList = CollectComicOrderFilter.entries.map { SelectOption(it.label, it.value) },
+            onSelect = { key ->
+                userViewModel.changeOrder(CollectComicOrderFilter.entries.first { it.value == key })
+                close()
             },
-            onAuthorToggle = { author ->
-                draftSelectedAuthors = if (author in draftSelectedAuthors) {
-                    draftSelectedAuthors - author
-                } else {
-                    draftSelectedAuthors + author
-                }
-            },
-            onTagLogicChange = { draftTagLogic = it },
-            onConfirm = {
-                userViewModel.updateCollectSelectedTags(draftSelectedTags)
-                userViewModel.updateCollectSelectedAuthors(draftSelectedAuthors)
-                userViewModel.updateCollectTagLogic(draftTagLogic)
-                showFilterDialog = false
-            },
-            onClear = {
-                draftSelectedTags = emptySet()
-                draftSelectedAuthors = emptySet()
-                draftTagLogic = TagFilterLogic.AND
-                userViewModel.updateCollectSelectedTags(emptySet())
-                userViewModel.updateCollectSelectedAuthors(emptySet())
-                userViewModel.updateCollectTagLogic(TagFilterLogic.AND)
-                showFilterDialog = false
-            },
-            onDismiss = { showFilterDialog = false }
+            onDismissRequest = ::close
         )
-    }
-
-    if (showCreateFolderDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showCreateFolderDialog = false
-                newFolderName = ""
-            },
-            title = { Text("新建收藏夹") },
-            text = {
-                OutlinedTextField(
-                    value = newFolderName,
-                    onValueChange = { newFolderName = it },
-                    singleLine = true,
-                    label = { Text("文件夹名称") }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (newFolderName.isNotBlank()) {
-                        userViewModel.createFolder(newFolderName.trim())
-                        newFolderName = ""
-                        showCreateFolderDialog = false
-                    }
-                }) { Text("创建") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    newFolderName = ""
-                    showCreateFolderDialog = false
-                }) { Text("取消") }
+        Sheet.Filter -> {
+            val tags by userViewModel.collectTagCounts.collectAsStateWithLifecycle()
+            val authors by userViewModel.collectAuthorCounts.collectAsStateWithLifecycle()
+            val loading by userViewModel.collectStatsLoading.collectAsStateWithLifecycle()
+            FilterDialog(
+                filter, tags, authors, loading, ::close
+            ) { selection ->
+                userViewModel.applyCollectionFilter(selection)
+                close()
+            }
+        }
+        Sheet.Manage -> ManageFolders(
+            folders, current, ::changeFolder, ::close, onCreate = { open(Sheet.Create) },
+            onAction = { key, label, choice ->
+                folderKey = key
+                folderName = label
+                open(choice)
             }
         )
+        Sheet.Create, Sheet.Rename -> {
+            val rename = sheet == Sheet.Rename
+            var name by remember(rename) { mutableStateOf(if (rename) folderName else "") }
+            val valid = name.isNotBlank() && (!rename || name.trim() != folderName)
+            AlertDialog(
+                onDismissRequest = ::close, title = { Text(if (rename) "重命名收藏夹" else "新建收藏夹") },
+                text = {
+                    OutlinedTextField(
+                        name, onValueChange = { name = it }, singleLine = true,
+                        label = { Text("收藏夹名称") }, shape = MaterialTheme.shapes.medium
+                    )
+                },
+                confirmButton = {
+                    TextButton(enabled = valid, onClick = {
+                        if (rename) userViewModel.renameFolder(folderKey, name.trim())
+                        else userViewModel.createFolder(name.trim())
+                        close()
+                    }) { Text(if (rename) "保存" else "创建") }
+                },
+                dismissButton = { TextButton(onClick = ::close) { Text("取消") } }
+            )
+        }
+        Sheet.Delete -> AlertDialog(
+            onDismissRequest = ::close,
+            title = { Text("删除「$folderName」？") },
+            text = { Text("只能删除空收藏夹。") },
+            confirmButton = {
+                TextButton(onClick = { userViewModel.deleteFolder(folderKey); close() }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = ::close) { Text("取消") } }
+        )
+        Sheet.Uncollect -> AlertDialog(
+            onDismissRequest = ::close,
+            title = { Text("取消收藏 ${selected.size} 部作品？") },
+            confirmButton = {
+                TextButton(enabled = selected.isNotEmpty(), onClick = {
+                    userViewModel.deleteCollectedComics(selected)
+                    close()
+                }) { Text("取消收藏", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = ::close) { Text("保留") } }
+        )
+        Sheet.Move -> MoveFolderSheet(
+            folders, current, onMove = { folder ->
+                userViewModel.moveCollectedToFolder(selected, folder)
+                close()
+            }, onDismiss = ::close
+        )
     }
+}
 
-    if (showFolderManageSheet) {
-        val manageSheetState = rememberModalBottomSheetState()
-        ModalBottomSheet(
-            onDismissRequest = { showFolderManageSheet = false },
-            sheetState = manageSheetState
+@Composable
+private fun CollectionHeader(
+    filter: CollectComicLocalFilter,
+    queryChanged: (String) -> Unit,
+    order: CollectComicOrderFilter,
+    folders: Map<String, String>,
+    current: Int,
+    changeFolder: (String) -> Unit,
+    onOpen: (Sheet) -> Unit,
+    enabled: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    val count = filter.selectedTags.size + filter.selectedAuthors.size
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = filter.searchText, onValueChange = queryChanged, enabled = enabled,
+                modifier = Modifier.weight(1f).liquidGlass(24.dp), singleLine = true,
+                placeholder = { Text("搜索作品、作者、标签", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = {
+                    if (filter.searchText.isNotEmpty()) IconButton(onClick = { queryChanged("") }, enabled = enabled) {
+                        Icon(Icons.Rounded.Close, "清除关键词")
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Color.Transparent)
+            )
+            IconButton(onClick = { onOpen(Sheet.Filter) }, enabled = enabled, modifier = Modifier.size(50.dp).jellyPress().liquidGlass(25.dp)) {
+                BadgedBox(badge = { if (count > 0) Badge { Text(count.toString()) } }) {
+                    Icon(Icons.Rounded.FilterList, "筛选收藏", tint = if (count > 0) colors.primary else colors.onSurfaceVariant)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { onOpen(Sheet.Order) }, enabled = enabled, modifier = Modifier.jellyPress()) {
+                Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(order.label)
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { onOpen(Sheet.Manage) }, enabled = enabled) { Text("管理收藏夹") }
+            IconButton(onClick = { onOpen(Sheet.Create) }, enabled = enabled, modifier = Modifier.jellyPress()) {
+                Icon(Icons.Rounded.Add, "新建收藏夹")
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = 24.dp)
-            ) {
-                Text(
-                    "管理收藏夹",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "点击文件夹名称可切换当前收藏夹，右侧按钮可重命名或删除。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    items(folders.entries.toList(), key = { it.key }) { (folderId, folderName) ->
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (selectedFolderId == folderId.toIntOrNull())
-                                MaterialTheme.colorScheme.secondaryContainer
-                            else androidx.compose.ui.graphics.Color.Transparent,
-                            onClick = {
-                                userViewModel.changeFolder(folderId.toIntOrNull() ?: 0)
-                                showFolderManageSheet = false
-                            }
+            folders.forEach { (id, label) ->
+                key(id) {
+                    val active = id.toIntOrNull() == current
+                    val tint by animateColorAsState(if (active) colors.primary else colors.surface, label = "folder")
+                    Surface(
+                        onClick = { changeFolder(id) }, enabled = enabled,
+                        shape = RoundedCornerShape(14.dp), color = tint,
+                        contentColor = if (active) colors.onPrimary else colors.onSurface,
+                        modifier = Modifier.widthIn(max = 210.dp).heightIn(min = 48.dp)
+                            .semantics { selected = active }.jellyPress().then(if (active) Modifier.cardStack() else Modifier)
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (folderId == "0") Icons.Rounded.Bookmarks else Icons.Rounded.Folder,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    folderName,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (folderId != "0") {
-                                    IconButton(onClick = {
-                                        actionFolderId = folderId
-                                        actionFolderName = folderName
-                                        renameFolderName = folderName
-                                        showRenameDialog = true
-                                    }) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = "重命名")
-                                    }
-                                    IconButton(onClick = {
-                                        actionFolderId = folderId
-                                        actionFolderName = folderName
-                                        showDeleteConfirmDialog = true
-                                    }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "删除")
-                                    }
-                                }
-                            }
+                            Icon(if (id == "0") Icons.Rounded.Bookmarks else Icons.Rounded.Folder, null, Modifier.size(18.dp))
+                            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = {
-                        newFolderName = ""
-                        showCreateFolderDialog = true
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("新建收藏夹")
                 }
             }
         }
     }
+}
 
-    if (showRenameDialog) {
-        AlertDialog(
-            onDismissRequest = { showRenameDialog = false },
-            title = { Text("重命名收藏夹") },
-            text = {
-                OutlinedTextField(
-                    value = renameFolderName,
-                    onValueChange = { renameFolderName = it },
-                    singleLine = true,
-                    label = { Text("新名称") }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val folderId = actionFolderId
-                    if (renameFolderName.isNotBlank() && folderId != null) {
-                        userViewModel.renameFolder(folderId, renameFolderName.trim())
-                        showRenameDialog = false
-                    }
-                }) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRenameDialog = false }) { Text("取消") }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManageFolders(
+    folders: Map<String, String>, current: Int, select: (String) -> Unit, close: () -> Unit,
+    onCreate: () -> Unit, onAction: (String, String, Sheet) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("管理收藏夹", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                items(folders.entries.toList(), key = { it.key }) { (id, name) ->
+                    ListItem(
+                        modifier = Modifier.clickable { select(id) },
+                        leadingContent = {
+                            Icon(if (id.toIntOrNull() == current) Icons.Rounded.Check else Icons.Rounded.Folder,
+                                null, tint = MaterialTheme.colorScheme.primary)
+                        },
+                        headlineContent = { Text(name) },
+                        trailingContent = {
+                            if (id != "0") Row {
+                                IconButton(onClick = { onAction(id, name, Sheet.Rename) }) {
+                                    Icon(Icons.Rounded.Edit, "重命名 $name")
+                                }
+                                IconButton(onClick = { onAction(id, name, Sheet.Delete) }) {
+                                    Icon(Icons.Rounded.Delete, "删除 $name", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                    )
+                }
             }
-        )
-    }
-
-    if (showDeleteConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirmDialog = false },
-            title = { Text("删除收藏夹") },
-            text = { Text("确定删除「${actionFolderName}」吗？\n注意：删除收藏夹不会删除其中的漫画，漫画会移至「全部」。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val folderId = actionFolderId
-                    if (folderId != null) {
-                        userViewModel.deleteFolder(folderId)
-                        showDeleteConfirmDialog = false
-                    }
-                }) { Text("删除") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirmDialog = false }) { Text("取消") }
+            Button(onClick = onCreate, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).jellyPress()) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("新建收藏夹")
             }
-        )
-    }
-
-    if (showDeleteCollectConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteCollectConfirmDialog = false },
-            title = { Text("取消收藏") },
-            text = { Text("确定取消收藏 ${collectEditState.selectedComicIds.size} 部漫画吗？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    userViewModel.deleteCollectedComics(selectedComics)
-                    showDeleteCollectConfirmDialog = false
-                }) { Text("取消收藏") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteCollectConfirmDialog = false }) { Text("取消") }
-            }
-        )
-    }
-
-    if (showMoveFolderDialog) {
-        MoveFolderSheet(
-            folders = folders,
-            currentFolderId = selectedFolderId,
-            onMove = { folderId ->
-                userViewModel.moveCollectedToFolder(selectedComics, folderId)
-                showMoveFolderDialog = false
-            },
-            onDismiss = { showMoveFolderDialog = false }
-        )
+        }
     }
 }
 

@@ -1,54 +1,20 @@
 package com.par9uet.jm.domain.store
 
 import com.par9uet.jm.core.common.ToastManager
+import com.par9uet.jm.data.database.model.DownloadReceipt
 
 class DownloadToastAggregator(
     private val toastManager: ToastManager
 ) {
-    private val batches = mutableMapOf<String, BatchState>()
-
-    fun report(batchId: String, total: Int, comicId: Int, success: Boolean) {
-        if (batchId.isBlank() || total <= 1) {
-            toastManager.showAsync(if (success) "下载成功" else "下载失败")
-            return
-        }
-
-        val message = synchronized(this) {
-            val state = batches.getOrPut(batchId) { BatchState(total.coerceAtLeast(1)) }
-            if (!state.reportedIds.add(comicId)) {
-                return
-            }
-            if (success) {
-                state.successCount++
-            } else {
-                state.failureCount++
-            }
-
-            if (state.reportedIds.size >= state.total) {
-                batches.remove(batchId)
-                batchDownloadMessage(state.successCount, state.failureCount)
-            } else {
-                null
-            }
-        }
-
-        if (message != null) {
-            toastManager.showAsync(message)
-        }
+    /** Membership survives a process restart. Rust returns only the final receipt. */
+    fun report(receipt: DownloadReceipt) {
+        val (success, failed) = receipt
+        toastManager.showAsync(when {
+            failed == 0 && success == 1 -> "下载成功"
+            success == 0 && failed == 1 -> "下载失败"
+            failed == 0 -> "下载成功 $success 个"
+            success == 0 -> "下载失败 $failed 个"
+            else -> "下载完成 $success 个，失败 $failed 个"
+        })
     }
-
-    private fun batchDownloadMessage(successCount: Int, failureCount: Int): String {
-        return when {
-            failureCount == 0 -> "下载成功 $successCount 个"
-            successCount == 0 -> "下载失败 $failureCount 个"
-            else -> "下载完成 $successCount 个，失败 $failureCount 个"
-        }
-    }
-
-    private data class BatchState(
-        val total: Int,
-        val reportedIds: MutableSet<Int> = mutableSetOf(),
-        var successCount: Int = 0,
-        var failureCount: Int = 0
-    )
 }

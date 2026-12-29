@@ -1,8 +1,29 @@
 [package]
-name = "jm_native_strips"
-version = "0.1.0"
+name = "jm_core"
+version = "2.4.0"
 edition = "2021"
 publish = false
+license = "GPL-3.0-only"
 
 [lib]
 crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1"
+bytes = "1"
+futures-util = "0.3"
+jm-source = { path = "source", default-features = false }
+jni = { version = "0.21", default-features = false }
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "deflate", "json"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "io-util"] }
+
+[profile.release]
+opt-level = "s"
+strip = "symbols"
+lto = "thin"
+codegen-units = 1

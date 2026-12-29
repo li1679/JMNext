@@ -6,18 +6,22 @@ import com.par9uet.jm.core.model.CategoryFilter
 import com.par9uet.jm.core.model.Comic
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.data.repository.ComicRepository
+import com.par9uet.jm.data.repository.CatalogCursor
 
 class CategoryComicPagingSource(
     private val repository: ComicRepository,
     private val filter: CategoryFilter,
 ) : PagingSource<Int, Comic>() {
+    private val cursor = CatalogCursor.next()
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Comic> {
         val page = params.key ?: 1
-        return when (val result = repository.getCategoryComics(page, filter)) {
+        val result = repository.getCategoryComics(page, filter, cursor)
+        if (invalid) return LoadResult.Invalid()
+        return when (result) {
             is NetWorkResult.Error -> LoadResult.Error(IllegalStateException(result.message))
-            is NetWorkResult.Success -> LoadResult.Page(
+            is NetWorkResult.Success -> if (result.data.cursorExpired) LoadResult.Invalid() else LoadResult.Page(
                 data = result.data.comics,
-                prevKey = if (page > 1) page - 1 else null,
+                prevKey = null,
                 nextKey = result.data.nextPage,
             )
         }

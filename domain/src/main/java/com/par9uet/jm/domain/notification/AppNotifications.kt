@@ -2,6 +2,7 @@ package com.par9uet.jm.domain.notification
 
 import android.annotation.SuppressLint
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,6 +13,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.par9uet.jm.core.common.logError
 
 /** 通知小图标。图标资源属于 :app，服务层拿不到上层的 R，故由 :app 启动时注入；未注入时用系统图标兜底。 */
 object NotificationIcon {
@@ -33,8 +35,11 @@ const val APP_UPDATE_PENDING_INTENT_REQUEST_CODE = 10_101
 const val EXTRA_NAVIGATE_ROUTE = "navigate_route"
 const val NAVIGATE_ROUTE_CHECK_UPDATE = "checkUpdate"
 
-fun ensureAppNotificationChannels(context: Context) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+private var channelsReady = false
+
+@Synchronized
+private fun ensureAppNotificationChannels(context: Context) {
+    if (channelsReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(NotificationManager::class.java)
     val progressChannel = NotificationChannel(
         DOWNLOAD_NOTIFICATION_CHANNEL_ID,
@@ -44,7 +49,6 @@ fun ensureAppNotificationChannels(context: Context) {
         description = "Shows app update and comic cache download progress"
         setSound(null, null)
     }
-    manager.createNotificationChannel(progressChannel)
     val updateChannel = NotificationChannel(
         UPDATE_DOWNLOADED_CHANNEL_ID,
         "Update downloaded",
@@ -53,11 +57,22 @@ fun ensureAppNotificationChannels(context: Context) {
         description = "Notifies you when an update package has been downloaded"
         enableVibration(true)
     }
-    manager.createNotificationChannel(updateChannel)
+    manager.createNotificationChannels(listOf(progressChannel, updateChannel))
+    channelsReady = true
+}
+
+// Create channels on the first permitted post, including worker-only processes.
+@SuppressLint("MissingPermission")
+private fun post(context: Context, id: Int, notification: Notification) {
+    try {
+        ensureAppNotificationChannels(context)
+        NotificationManagerCompat.from(context).notify(id, notification)
+    } catch (e: Exception) {
+        logError("下载通知", e.message ?: "发送失败")
+    }
 }
 
 /** 下载完成通知：点击打开应用并携带 [EXTRA_NAVIGATE_ROUTE]，由导航图读取后跳转 */
-@SuppressLint("MissingPermission")
 fun showUpdateDownloadedNotification(
     context: Context,
     version: String,
@@ -88,14 +103,11 @@ fun showUpdateDownloadedNotification(
         .setOngoing(false)
         .setContentIntent(pendingIntent)
         .build()
-    runCatching {
-        NotificationManagerCompat.from(context).notify(APP_UPDATE_NOTIFICATION_ID, notification)
-    }
+    post(context, APP_UPDATE_NOTIFICATION_ID, notification)
 }
 
 const val EXTRA_UPDATE_SAVED_PATH = "update_saved_path"
 
-@SuppressLint("MissingPermission")
 fun showProgressNotification(
     context: Context,
     notificationId: Int,
@@ -112,9 +124,7 @@ fun showProgressNotification(
         .setOngoing(true)
         .setProgress(100, progressPercent.coerceIn(0, 100), false)
         .build()
-    runCatching {
-        NotificationManagerCompat.from(context).notify(notificationId, notification)
-    }
+    post(context, notificationId, notification)
 }
 
 fun cancelProgressNotification(context: Context, notificationId: Int) {

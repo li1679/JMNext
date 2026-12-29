@@ -7,4 +7,7 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="jm-mobile-g-data.xml" />
+    <exclude domain="file" path="jm-core.db" />
+    <exclude domain="file" path="jm-core.db-shm" />
+    <exclude domain="file" path="jm-core.db-wal" />
 </full-backup-content>

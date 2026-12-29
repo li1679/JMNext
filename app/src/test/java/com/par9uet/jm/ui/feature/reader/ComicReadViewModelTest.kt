@@ -1,10 +1,10 @@
 package com.par9uet.jm.ui.feature.reader
 
 import android.content.Context
-import coil.ImageLoader
 import com.par9uet.jm.core.common.ToastManager
 import com.par9uet.jm.data.database.dao.DownloadComicDao
- import com.par9uet.jm.core.model.ComicImagePage
+import com.par9uet.jm.core.model.ComicImagePage
+import com.par9uet.jm.core.model.ReaderChapter
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.storage.LocalSettingManager
@@ -22,32 +22,58 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import io.mockk.mockk
 import io.mockk.coEvery
+import io.mockk.verify
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ComicReadViewModelTest {
     @Test
-    fun lateDetailCannotStartImagesAfterLeavingReader() = runTest {
+    fun transientProgressReadFailureCannotOverwriteTheStoredPageWithZero() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val repository = mockk<ComicRepository>()
-            val release = CompletableDeferred<Unit>()
-            coEvery { repository.getComicDetail(1) } coAnswers {
-                withContext(NonCancellable) { release.await() }
-                NetWorkResult.Error("late error")
+            val history = mockk<ReadHistoryManager>(relaxed = true)
+            coEvery { history.resumePage(7, 17, 2) } returns null
+            coEvery { repository.openChapter(17) } returns NetWorkResult.Success(
+                ReaderChapter(ComicImagePage(listOf("a.webp", "b.webp"), 17, 0, "1"), 7, null, null)
+            )
+            val model = ComicReadViewModel(repository, mockk(), mockk(), ToastManager(), history)
+            model.loadChapter(17, false, mockk()) {}
+            runCurrent()
+            assertEquals(17, model.loadedComicId.intValue)
+            model.saveReadProgress()
+            model.leaveReader()
+            verify(exactly = 0) { history.saveReadProgress(any(), any(), any(), any()) }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun leavingCancelsParallelLookupAndRejectsLateDetail() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val repository = mockk<ComicRepository>()
+            val cancelled = CompletableDeferred<Unit>()
+            coEvery { repository.openChapter(1) } coAnswers {
+                try {
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
             }
             val model = ComicReadViewModel(
-                repository, mockk(), mockk(), mockk(), ToastManager(), ReadHistoryManager(mockk(relaxed = true))
+                repository, mockk(), mockk(), ToastManager(), mockk<ReadHistoryManager>(relaxed = true)
             )
             var callbacks = 0
             model.loadChapter(1, false, mockk()) { callbacks++ }
             runCurrent()
             model.leaveReader()
-            release.complete(Unit)
             runCurrent()
             assertEquals(0, callbacks)
             assertEquals(-1, model.loadedComicId.intValue)
             assertEquals(false, model.comicDetailState.value.isError)
-            io.mockk.coVerify(exactly = 0) { repository.getComicPicList(any()) }
+            assertEquals(true, cancelled.isCompleted)
+            io.mockk.coVerify(exactly = 1) { repository.openChapter(1) }
         } finally {
             Dispatchers.resetMain()
         }
@@ -58,14 +84,13 @@ class ComicReadViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val repository = mockk<ComicRepository>()
-             val first = CompletableDeferred<NetWorkResult<ComicImagePage>>()
-             val second = CompletableDeferred<NetWorkResult<ComicImagePage>>()
-            coEvery { repository.getComicDetail(any()) } returns NetWorkResult.Error("detail unavailable")
-            coEvery { repository.getComicPicList(1) } coAnswers { withContext(NonCancellable) { first.await() } }
-            coEvery { repository.getComicPicList(2) } coAnswers { second.await() }
+            val first = CompletableDeferred<NetWorkResult<ReaderChapter>>()
+            val second = CompletableDeferred<NetWorkResult<ReaderChapter>>()
+            coEvery { repository.openChapter(1) } coAnswers { withContext(NonCancellable) { first.await() } }
+            coEvery { repository.openChapter(2) } coAnswers { second.await() }
             val model = ComicReadViewModel(
-                repository, mockk<ImageLoader>(), mockk<LocalSettingManager>(),
-                mockk<DownloadComicDao>(), ToastManager(), ReadHistoryManager(mockk(relaxed = true))
+                repository, mockk<LocalSettingManager>(),
+                mockk<DownloadComicDao>(), ToastManager(), mockk<ReadHistoryManager>(relaxed = true)
             )
             val callbacks = mutableListOf<Int>()
             val context = mockk<Context>()
@@ -73,9 +98,12 @@ class ComicReadViewModelTest {
             runCurrent()
             model.loadChapter(2, false, context) { callbacks += 2 }
             runCurrent()
-             second.complete(NetWorkResult.Success(ComicImagePage(listOf("second.webp"), 2, 0, "1")))
-             runCurrent()
-             first.complete(NetWorkResult.Success(ComicImagePage(listOf("first.webp"), 1, 0, "1")))
+            fun loaded(name: String, id: Int) = NetWorkResult.Success(ReaderChapter(
+                ComicImagePage(listOf(name), id, 0, "1"), id, null, "detail unavailable",
+            ))
+            second.complete(loaded("second.webp", 2))
+            runCurrent()
+            first.complete(loaded("first.webp", 1))
             runCurrent()
             assertEquals(model.comicPicState.value.errorMsg, listOf(2), callbacks)
             assertEquals(2, model.loadedComicId.intValue)

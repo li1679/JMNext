@@ -17,10 +17,13 @@ val versionProps = Properties().apply {
 val versionCodeProp = versionProps.getProperty("VERSION_CODE", "1").toIntOrNull()
 val versionNameProp: String = versionProps.getProperty("VERSION_NAME", "1.1.1")
 
+val phoneAbi = providers.gradleProperty("jm.phoneAbi").get()
+fun apkName(buildType: String) = "jmnext_v${versionNameProp}_${buildType}_$phoneAbi.apk"
+
 androidComponents {
     onVariants { variant ->
-        val fileName = "jmnext_v${versionNameProp}_${variant.buildType}.apk"
         variant.outputs.forEach { output ->
+            val fileName = apkName(requireNotNull(variant.buildType))
             if (output is com.android.build.api.variant.impl.VariantOutputImpl) {
                 output.outputFileName.set(fileName)
             }
@@ -30,8 +33,8 @@ androidComponents {
 
 // 将两种构建产物同步到桌面统一 APK 目录，目录位置相对项目根目录保持可移植。
 val apkExportDir = rootProject.file("../../JMNext-APK")
-val debugApkName = "jmnext_v${versionNameProp}_debug.apk"
-val releaseApkName = "jmnext_v${versionNameProp}_release.apk"
+val debugApkName = apkName("debug")
+val releaseApkName = apkName("release")
 
 val exportDebugApk = tasks.register<Copy>("exportDebugApk") {
     from(layout.buildDirectory.dir("outputs/apk/debug")) {
@@ -78,6 +81,7 @@ android {
         applicationId = "com.jmnext.reader"
         minSdk = 26
         targetSdk = 36
+        ndk { abiFilters += phoneAbi }
         versionCode = versionCodeProp
         versionName = versionNameProp
 
@@ -150,7 +154,6 @@ dependencies {
     implementation(libs.koin.androidx.compose.navigation)
     implementation(libs.koin.androidx.workmanager)
     implementation(libs.paging3.compose)
-    implementation(libs.kizitonwose.calendar)
     implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- 下载的 APK 保存在 cacheDir/common/updates/ 下 -->
+    <!-- 更新包独占 cacheDir/updates；保留历史通知曾使用的路径。 -->
     <cache-path name="common_updates" path="common/updates/" />
     <cache-path name="updates" path="updates/" />
     <external-cache-path name="external_common_updates" path="common/updates/" />

@@ -2,7 +2,6 @@ package com.par9uet.jm.ui.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.par9uet.jm.core.common.compareVersion
 import com.par9uet.jm.core.model.GithubRelease
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.data.repository.UpdateRepository
@@ -14,7 +13,9 @@ import kotlinx.coroutines.launch
 internal sealed class UpdateState {
     data object Idle : UpdateState()
     data object Checking : UpdateState()
-    data class Success(val release: GithubRelease, val hasUpdate: Boolean) : UpdateState()
+    data class Success(val release: GithubRelease) : UpdateState() {
+        val hasUpdate: Boolean get() = release.hasUpdate
+    }
     data class Error(val message: String) : UpdateState()
 }
 
@@ -29,11 +30,8 @@ internal class CheckUpdateViewModel(
         checkJob?.cancel()
         _state.value = UpdateState.Checking
         checkJob = viewModelScope.launch {
-            _state.value = when (val result = updateRepository.getLatestRelease()) {
-                is NetWorkResult.Success -> UpdateState.Success(
-                    release = result.data,
-                    hasUpdate = compareVersion(result.data.version, currentVersion) > 0,
-                )
+            _state.value = when (val result = updateRepository.getLatestRelease(currentVersion)) {
+                is NetWorkResult.Success -> UpdateState.Success(result.data)
                 is NetWorkResult.Error -> UpdateState.Error(result.message)
             }
         }

@@ -1,218 +1,117 @@
 package com.par9uet.jm.ui.feature.search
 
-import com.par9uet.jm.navigation.LocalMainNavController
-
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.paging.LoadState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
+import com.par9uet.jm.data.repository.nativecore.searchInput
 import com.par9uet.jm.core.model.ComicSearchOrderFilter
+import com.par9uet.jm.data.storage.LocalSettingManager
+import com.par9uet.jm.navigation.LocalMainNavController
 import com.par9uet.jm.ui.component.Comic
 import com.par9uet.jm.ui.component.ComicSkeleton
 import com.par9uet.jm.ui.component.CommonScaffold
+import com.par9uet.jm.ui.component.LiquidChoices
 import com.par9uet.jm.ui.component.PullRefreshAndLoadMoreGrid
 import com.par9uet.jm.ui.component.adaptiveComicGridCells
 import com.par9uet.jm.ui.feature.detail.ComicDetailViewModel
 import com.par9uet.jm.ui.feature.home.ComicViewModel
-import com.par9uet.jm.core.common.serializeExcludedTags
-import com.par9uet.jm.data.storage.LocalSettingManager
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinActivityViewModel
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ComicSearchResultSkeleton(
-    modifier: Modifier = Modifier
-) {
-    FlowRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(10.dp),
-        maxItemsInEachRow = 3,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Top)
-    ) {
-        for (i in 0 until 18) {
-            ComicSkeleton(modifier = Modifier.weight(1f))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComicSearchResultScreen(
     comicViewModel: ComicViewModel = koinActivityViewModel(),
     comicDetailViewModel: ComicDetailViewModel = koinActivityViewModel(),
     localSettingManager: LocalSettingManager = getKoin().get(),
 ) {
-    val mainNavController = LocalMainNavController.current
-    val localSetting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
-    val comicSearchLazyPagingItems = comicViewModel.searchComicPager.collectAsLazyPagingItems()
-    val comicSearchFilterState by comicViewModel.searchComicFilterState.collectAsStateWithLifecycle()
-    val searchComicIdState by comicViewModel.searchComicIdState.collectAsStateWithLifecycle()
+    val nav = LocalMainNavController.current
+    val settings by localSettingManager.localSettingState.collectAsStateWithLifecycle()
+    val pages = comicViewModel.searchComicPager.collectAsLazyPagingItems()
+    val filter by comicViewModel.searchComicFilterState.collectAsStateWithLifecycle()
+    val redirect by comicViewModel.searchComicIdState.collectAsStateWithLifecycle()
+    val title = filter.searchContent.ifBlank { "搜索" }
 
-    fun editRoute(): String {
-        val encodedSearchContent = Uri.encode(comicSearchFilterState.searchContent)
-        val encodedExcludedTags = Uri.encode(serializeExcludedTags(comicSearchFilterState.excludedTags))
-        return "comicSearch?searchContent=$encodedSearchContent&excludedTags=$encodedExcludedTags"
-    }
-
-    fun navigateToSearchEditor() {
-        val previousRoute = mainNavController.previousBackStackEntry?.destination?.route.orEmpty()
-        val previousIsSearchEditor = previousRoute.startsWith("comicSearch") &&
-            !previousRoute.startsWith("comicSearchResult")
-        if (previousIsSearchEditor) {
-            mainNavController.previousBackStackEntry?.savedStateHandle?.apply {
-                set("searchContent", comicSearchFilterState.searchContent)
-                set("excludedTags", serializeExcludedTags(comicSearchFilterState.excludedTags))
-            }
-            mainNavController.popBackStack()
+    fun edit() {
+        val previous = nav.previousBackStackEntry
+        val exclusions = searchInput("", filter.excludedTags).encoded
+        if (previous?.destination?.route?.startsWith("comicSearch?") == true) {
+            previous.savedStateHandle["searchContent"] = filter.searchContent
+            previous.savedStateHandle["excludedTags"] = exclusions
+            nav.popBackStack()
         } else {
-            mainNavController.popBackStack()
-            mainNavController.navigate(editRoute()) {
+            nav.popBackStack()
+            nav.navigate("comicSearch?searchContent=${Uri.encode(filter.searchContent)}&excludedTags=${Uri.encode(exclusions)}") {
                 launchSingleTop = true
             }
         }
     }
 
-    BackHandler {
-        navigateToSearchEditor()
-    }
-
-    LaunchedEffect(searchComicIdState) {
-        val comicId = searchComicIdState ?: return@LaunchedEffect
-        comicDetailViewModel.reset(comicId)
+    BackHandler(onBack = ::edit)
+    LaunchedEffect(redirect) {
+        val id = redirect ?: return@LaunchedEffect
+        comicDetailViewModel.reset(id)
         comicViewModel.consumeSearchComicId()
-        mainNavController.navigate("comicDetail/$comicId") {
+        // No empty results page behind a server-directed single comic.
+        val resultDestination = nav.currentDestination?.id
+        nav.navigate("comicDetail/$id") {
+            if (resultDestination != null) popUpTo(resultDestination) { inclusive = true }
             launchSingleTop = true
         }
     }
 
-    val isLoading = comicSearchLazyPagingItems.loadState.refresh is LoadState.Loading
-    val hasError = comicSearchLazyPagingItems.loadState.refresh is LoadState.Error
-
     CommonScaffold(
-        title = comicSearchFilterState.searchContent.ifBlank { "搜索" },
-        onNavigateBack = { navigateToSearchEditor() },
+        title = title,
+        onNavigateBack = ::edit,
         titleContent = {
-            val title = comicSearchFilterState.searchContent.ifBlank { "搜索" }
-            Text(
-                text = title,
-                modifier = Modifier.clickable { navigateToSearchEditor() },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.headlineSmall,
-            )
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = ::edit).padding(end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    title, Modifier.weight(1f), maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge,
+                )
+                Icon(Icons.Rounded.Edit, "编辑搜索", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         },
     ) {
-        Column {
-            OrderFilterRow(
-                currentOrder = comicSearchFilterState.order,
-                onOrderChange = { comicViewModel.changeSearchComicOrderFilter(it) }
-            )
-            AnimatedVisibility(visible = isLoading, enter = fadeIn(), exit = fadeOut()) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                )
-            }
-            if (isLoading && comicSearchLazyPagingItems.itemCount == 0) {
-                ComicSearchResultSkeleton(modifier = Modifier.weight(1f).padding(top = 8.dp))
-                return@Column
-            }
-            if (hasError && comicSearchLazyPagingItems.itemCount == 0) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    androidx.compose.foundation.layout.Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = (comicSearchLazyPagingItems.loadState.refresh as? LoadState.Error)?.error?.message
-                                ?: "加载失败，请重试",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(onClick = { comicSearchLazyPagingItems.retry() }) {
-                            Text("重试")
-                        }
-                    }
-                }
-                return@Column
-            }
+        LiquidChoices(
+            labels = ComicSearchOrderFilter.entries.map { it.label },
+            selectedIndex = filter.order.ordinal,
+            onSelect = { comicViewModel.changeSearchComicOrderFilter(ComicSearchOrderFilter.entries[it]) },
+            modifier = Modifier.padding(horizontal = 14.dp),
+        )
+        key(filter) {
             PullRefreshAndLoadMoreGrid(
-                modifier = Modifier.weight(1f),
-                lazyPagingItems = comicSearchLazyPagingItems,
+                modifier = Modifier.fillMaxWidth(),
+                lazyPagingItems = pages,
                 key = { it.id },
-                columns = adaptiveComicGridCells(localSetting.searchGridColumns),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-            ) {
-                Comic(it)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun OrderFilterRow(
-    currentOrder: ComicSearchOrderFilter,
-    onOrderChange: (ComicSearchOrderFilter) -> Unit
-) {
-    FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        ComicSearchOrderFilter.entries.forEach { item ->
-            FilterChip(
-                selected = item.value == currentOrder.value,
-                onClick = { onOrderChange(item) },
-                label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                shape = RoundedCornerShape(12.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
-                )
-            )
+                columns = adaptiveComicGridCells(settings.searchGridColumns),
+                state = rememberLazyGridState(),
+                emptyMessage = if (filter.excludedTags.isEmpty()) "没有匹配的作品" else "没有符合这些筛选条件的作品",
+                skeleton = { ComicSkeleton() },
+            ) { Comic(it) }
         }
     }
 }

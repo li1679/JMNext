@@ -1,633 +1,317 @@
 package com.par9uet.jm.ui.feature.settings
 
-import com.par9uet.jm.navigation.LocalMainNavController
-
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Api
-import androidx.compose.material.icons.rounded.Bookmarks
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Recommend
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.EventAvailable
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.par9uet.jm.core.model.LauncherDisguise
-import com.par9uet.jm.core.model.LocalSetting
-import com.par9uet.jm.data.storage.LocalSettingManager
-import com.par9uet.jm.ui.component.CommonScaffold
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.par9uet.jm.R
 import com.par9uet.jm.core.designsystem.component.SelectDialog
 import com.par9uet.jm.core.designsystem.component.SelectOption
+import com.par9uet.jm.core.designsystem.liquid.*
+import com.par9uet.jm.core.model.*
+import com.par9uet.jm.data.storage.LocalSettingManager
+import com.par9uet.jm.navigation.LocalMainNavController
+import com.par9uet.jm.ui.component.CommonScaffold
 import org.koin.compose.getKoin
+import kotlin.math.roundToInt
 
-private sealed class SettingType {
-    object Theme : SettingType()
-    object LauncherDisguise : SettingType()
-    object PrefetchCount : SettingType()
-    object ReadMode : SettingType()
-    object ReadTapMode : SettingType()
-    object NotificationManagement : SettingType()
-    object AllGridColumns : SettingType()
-    object ReadDecodeConcurrency : SettingType()
+private enum class Panel { Theme, Icon, Layout, Prefetch, ReadMode, TapMode, Notification, Decode, Source }
+
+private val themeLabels = mapOf("auto" to "跟随系统", "light" to "日间模式", "dark" to "夜间模式")
+private val readingModes = mapOf("scroll" to "卷轴滚动", "page" to "翻页", "tap" to "点击翻页")
+private val tapModes = mapOf("default" to "默认区域", "side" to "左右两侧")
+private val notificationLabels = mapOf("named" to "显示作品名称", "private" to "隐藏作品名称", "off" to "关闭通知")
+private val prefetchLabels = (0..6).associate { it.toString() to if (it == 0) "关闭" else "$it 张" }
+private val decodeLabels = (1..4).associate { it.toString() to if (it == 2) "2 张（推荐）" else "$it 张" }
+
+private fun LocalSetting.notificationMode() = when {
+    !showComicCacheNotification -> "off"
+    showComicCacheNotificationName -> "named"
+    else -> "private"
 }
 
-private const val NOTIFICATION_ON_WITH_NAME = "on_with_name"
-private const val NOTIFICATION_ON_WITHOUT_NAME = "on_without_name"
-private const val NOTIFICATION_OFF = "off"
+private fun LocalSetting.lockDescription() = when {
+    !appLockEnabled -> "未开启"
+    appLockUnlockMode == APP_LOCK_UNLOCK_MODE_BOTH -> "数字密码与图案"
+    appLockUnlockMode == APP_LOCK_TYPE_PATTERN -> "图案"
+    else -> "数字密码"
+}
 
-private val themeTextMap = mapOf(
-    "auto" to "\u8ddf\u968f\u7cfb\u7edf",
-    "light" to "\u65e5\u95f4\u6a21\u5f0f",
-    "dark" to "\u591c\u95f4\u6a21\u5f0f",
-)
+private fun gridColumnsText(columns: Int): String = if (columns == 0) "自适应" else "$columns 列"
 
-private fun gridColumnsText(columns: Int): String =
-    if (columns == 0) "\u81ea\u9002\u5e94" else "$columns \u5217"
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalSettingScreen(
     localSettingManager: LocalSettingManager = getKoin().get()
 ) {
-    val mainNavController = LocalMainNavController.current
-    val localSetting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
-    var settingType by remember { mutableStateOf<SettingType>(SettingType.Theme) }
-    var isOpenSettingSelectDialog by remember { mutableStateOf(false) }
+    val nav = LocalMainNavController.current
+    val current by localSettingManager.localSettingState.collectAsStateWithLifecycle()
+    var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
+    val grid = listOf(current.homeGridColumns, current.collectGridColumns, current.downloadGridColumns,
+        current.historyGridColumns, current.searchGridColumns)
+    fun open(route: String) { nav.navigate(route) { launchSingleTop = true } }
+    fun close() { panel = null }
 
-    fun openSetting(type: SettingType) {
-        settingType = type
-        isOpenSettingSelectDialog = true
-    }
-
-    // 应用锁状态文本
-    val appLockStatusText by remember(localSetting) {
-        derivedStateOf {
-            if (!localSetting.appLockEnabled) {
-                "\u672a\u542f\u7528"
-            } else {
-                val methods = buildList {
-                    if (localSetting.appLockPassword.isNotEmpty()) add("\u5bc6\u7801")
-                    if (localSetting.appLockPattern.isNotEmpty()) add("\u56fe\u6848")
-                }
-                if (methods.isEmpty()) {
-                    "\u5df2\u542f\u7528"
-                } else {
-                    "\u5df2\u542f\u7528 - ${methods.joinToString("+")}"
-                }
-            }
-        }
-    }
-
-    CommonScaffold(title = "\u8bbe\u7f6e") {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
-                SettingsSection(title = "\u663e\u793a") {
-                    SettingsRow(Icons.Rounded.DarkMode, "\u4e3b\u9898", themeTextMap[localSetting.theme].orEmpty()) {
-                        openSetting(SettingType.Theme)
-                    }
-                    SettingsRow(
-                        icon = Icons.Rounded.Palette,
-                        title = "\u8c03\u8272\u677f",
-                        value = when (localSetting.colorPalettePreset) {
-                            "custom" -> "\u81ea\u5b9a\u4e49"
-                            "monet" -> "\u83ab\u5948\u53d6\u8272"
-                            else -> "\u9884\u8bbe\u65b9\u6848"
+    CommonScaffold(title = "设置") {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
+            ) {
+                item {
+                    SettingsSection("外观") {
+                        SettingsRow(Icons.Rounded.DarkMode, "主题", themeLabels[current.theme].orEmpty()) {
+                            panel = Panel.Theme
                         }
-                    ) {
-                        mainNavController.navigate("colorPalette")
-                    }
-                    SettingsRow(Icons.Rounded.Image, "\u56fe\u6807\u4f2a\u88c5", LauncherDisguise.fromId(localSetting.launcherDisguise).label) {
-                        openSetting(SettingType.LauncherDisguise)
-                    }
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.ContentPaste,
-                        title = "\u526a\u5207\u677f\u81ea\u52a8\u68c0\u6d4b",
-                        value = localSetting.clipboardAutoDetectEnabled,
-                        onCheckedChange = localSettingManager::updateClipboardAutoDetectEnabled
-                    )
-                    SettingsRow(
-                        Icons.Rounded.GridView,
-                        "\u7f51\u683c\u5217\u6570",
-                        "\u9996\u9875 ${gridColumnsText(localSetting.homeGridColumns)} \u00b7 \u6536\u85cf ${gridColumnsText(localSetting.collectGridColumns)} \u00b7 \u7f13\u5b58 ${gridColumnsText(localSetting.downloadGridColumns)} \u00b7 \u5386\u53f2 ${gridColumnsText(localSetting.historyGridColumns)} \u00b7 \u641c\u7d22 ${gridColumnsText(localSetting.searchGridColumns)}"
-                    ) {
-                        openSetting(SettingType.AllGridColumns)
+                        SettingsRow(Icons.Rounded.Palette, "调色板", presetLabel(current.colorPalettePreset)) {
+                            open("colorPalette")
+                        }
+                        SettingsRow(Icons.Rounded.Image, "图标伪装", LauncherDisguise.fromId(current.launcherDisguise).label) {
+                            panel = Panel.Icon
+                        }
+                        SettingsRow(
+                            Icons.Rounded.GridView, "网格列数",
+                            if (grid.distinct().size == 1) gridColumnsText(grid.first()) else "自定义"
+                        ) { panel = Panel.Layout }
                     }
                 }
-            }
-            item {
-                SettingsSection(title = "\u9690\u79c1") {
-                    SettingsRow(
-                        icon = Icons.Rounded.Lock,
-                        title = "\u5e94\u7528\u9501",
-                        value = appLockStatusText
-                    ) {
-                        mainNavController.navigate("appLockSetting")
+                item {
+                    SettingsSection("阅读") {
+                        SettingsRow(Icons.AutoMirrored.Rounded.MenuBook, "阅读模式", readingModes[current.readMode].orEmpty()) {
+                            panel = Panel.ReadMode
+                        }
+                        SettingsRow(Icons.Rounded.TouchApp, "点击翻页", tapModes[current.readTapMode].orEmpty()) {
+                            panel = Panel.TapMode
+                        }
+                        SettingsRow(Icons.Rounded.Tune, "图片预加载", prefetchLabels[current.prefetchCount.toString()].orEmpty()) {
+                            panel = Panel.Prefetch
+                        }
+                        SettingsRow(Icons.Rounded.Memory, "并发解码", "${current.readDecodeConcurrency} 张") {
+                            panel = Panel.Decode
+                        }
+                        SettingsRow(Icons.Rounded.FilterAlt, "标签管理") { open("blockedTags") }
                     }
                 }
-            }
-            item {
-                SettingsSection(title = "\u8fde\u63a5") {
-                    SettingsBaseRow(
-                        icon = Icons.Rounded.Api,
-                        title = "\u6570\u636e\u6e90",
-                        value = "\u5185\u7f6e API",
-                        onClick = {},
-                        trailingContent = {}
-                    )
-                }
-            }
-            item {
-                SettingsSection(title = "\u9605\u8bfb") {
-                    SettingsRow(Icons.Rounded.Tune, "\u56fe\u7247\u9884\u52a0\u8f7d", prefetchText(localSetting.prefetchCount)) {
-                        openSetting(SettingType.PrefetchCount)
-                    }
-                    SettingsRow(Icons.AutoMirrored.Rounded.MenuBook, "\u9605\u8bfb\u6a21\u5f0f", readModeText(localSetting.readMode)) {
-                        openSetting(SettingType.ReadMode)
-                    }
-                    SettingsRow(
-                        Icons.Rounded.Tune,
-                        "\u70b9\u51fb\u7ffb\u56fe",
-                        if (localSetting.readTapMode == "side") "\u5de6\u53f3\u4e24\u4fa7" else "\u9ed8\u8ba4\u533a\u57df"
-                    ) {
-                        openSetting(SettingType.ReadTapMode)
-                    }
-                    SettingsRow(
-                        icon = Icons.Rounded.Memory,
-                        title = "\u5e76\u53d1\u89e3\u7801\u6570",
-                        value = "${localSetting.readDecodeConcurrency}"
-                    ) {
-                        openSetting(SettingType.ReadDecodeConcurrency)
-                    }
-                    Text(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        text = "\u540c\u65f6\u89e3\u7801\u7684\u56fe\u7247\u5f20\u6570\u3002\u8c03\u4f4e\u66f4\u7701\u5185\u5b58\u3001\u6eda\u52a8\u66f4\u7a33\uff0c\u8c03\u9ad8\u9884\u52a0\u8f7d\u66f4\u5feb\uff1b\u63a8\u8350 2",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            item {
-                SettingsSection(title = "\u901a\u77e5") {
-                    SettingsRow(Icons.Rounded.Notifications, "\u901a\u77e5\u7ba1\u7406", notificationText(localSetting)) {
-                        openSetting(SettingType.NotificationManagement)
+                item {
+                    SettingsSection("隐私与通知") {
+                        SettingsRow(Icons.Rounded.Lock, "应用锁", current.lockDescription()) { open("appLockSetting") }
+                        SettingsSwitchRow(
+                            Icons.Rounded.ContentPaste, "自动识别剪贴板编号",
+                            current.clipboardAutoDetectEnabled, localSettingManager::updateClipboardAutoDetectEnabled
+                        )
+                        SettingsRow(Icons.Rounded.Notifications, "下载通知", notificationLabels[current.notificationMode()].orEmpty()) {
+                            panel = Panel.Notification
+                        }
+                        SettingsSwitchRow(
+                            Icons.Rounded.EventAvailable, "启动时自动签到",
+                            current.autoSignInEnabled, localSettingManager::updateAutoSignInEnabled
+                        )
                     }
                 }
-            }
-            item {
-                SettingsSection(title = "\u5176\u4ed6") {
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.EventAvailable,
-                        title = "\u81ea\u52a8\u7b7e\u5230",
-                        value = localSetting.autoSignInEnabled,
-                        onCheckedChange = { localSettingManager.updateAutoSignInEnabled(it) }
-                    )
-                    SettingsRow(Icons.Rounded.BugReport, "\u67e5\u770b\u65e5\u5fd7", "\u8c03\u8bd5\u548c\u9519\u8bef\u4fe1\u606f") {
-                        mainNavController.navigate("logViewer")
+                item {
+                    SettingsSection("数据") {
+                        SettingsRow(Icons.Rounded.Api, "数据源", "自动选线") { panel = Panel.Source }
+                        SettingsRow(Icons.Rounded.CleaningServices, "缓存清理") { open("cacheCleanup") }
+                        SettingsRow(Icons.Rounded.CloudSync, "备份与恢复") { open("backupRestore") }
                     }
-                    SettingsRow(Icons.Rounded.CleaningServices, "\u7f13\u5b58\u6e05\u7406", "\u6e05\u7406\u56fe\u7247\u3001\u6f2b\u753b\u7b49\u7f13\u5b58\u6587\u4ef6") {
-                        mainNavController.navigate("cacheCleanup")
-                    }
-                    SettingsRow(Icons.Rounded.CloudSync, "\u6570\u636e\u5907\u4efd", "\u5907\u4efd\u4e0e\u6062\u590d\u5e94\u7528\u8bbe\u7f6e") {
-                        mainNavController.navigate("backupRestore")
-                    }
-                    SettingsRow(Icons.Rounded.SystemUpdate, "\u68c0\u67e5\u66f4\u65b0", "\u67e5\u770b GitHub Release \u6700\u65b0\u7248\u672c") {
-                        mainNavController.navigate("checkUpdate")
-                    }
-                    SettingsRow(Icons.Rounded.Info, "\u5173\u4e8e", "\u5e94\u7528\u7248\u672c\u548c\u4ed3\u5e93") {
-                        mainNavController.navigate("about")
+                }
+                item {
+                    SettingsSection("应用") {
+                        SettingsRow(Icons.Rounded.BugReport, "查看日志") { open("logViewer") }
+                        SettingsRow(Icons.Rounded.SystemUpdate, "检查更新") { open("checkUpdate") }
+                        SettingsRow(Icons.Rounded.Info, "关于 JMNext") { open("about") }
                     }
                 }
             }
         }
-
-        if (isOpenSettingSelectDialog) {
-            SettingSelectDialogContent(
-                settingType = settingType,
-                localSetting = localSetting,
-                localSettingManager = localSettingManager,
-                onDismiss = { isOpenSettingSelectDialog = false }
-            )
+        when (panel) {
+            null -> Unit
+            Panel.Layout -> GridDialog(grid, ::close) { sizes ->
+                localSettingManager.setGridColumns(sizes[0], sizes[1], sizes[2], sizes[3], sizes[4])
+                close()
+            }
+            Panel.Icon -> LauncherDialog(LauncherDisguise.fromId(current.launcherDisguise), ::close) {
+                localSettingManager.updateLauncherDisguise(it.id)
+                close()
+            }
+            Panel.Source -> ModalBottomSheet(
+                onDismissRequest = ::close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ) {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp).verticalScroll(rememberScrollState())) {
+                    ConnectionPanel()
+                }
+            }
+            else -> ChoicePanel(requireNotNull(panel), current, localSettingManager, ::close)
         }
     }
 }
 
 @Composable
-private fun SettingSelectDialogContent(
-    settingType: SettingType,
-    localSetting: LocalSetting,
-    localSettingManager: LocalSettingManager,
-    onDismiss: () -> Unit
-) {
-    // 网格列数使用滑块设置，不走选项列表
-    if (settingType is SettingType.AllGridColumns) {
-        AllGridColumnSliderDialog(
-            homeColumns = localSetting.homeGridColumns,
-            collectColumns = localSetting.collectGridColumns,
-            downloadColumns = localSetting.downloadGridColumns,
-            historyColumns = localSetting.historyGridColumns,
-            searchColumns = localSetting.searchGridColumns,
-            onConfirm = { home, collect, download, history, search ->
-                localSettingManager.updateHomeGridColumns(home)
-                localSettingManager.updateCollectGridColumns(collect)
-                localSettingManager.updateDownloadGridColumns(download)
-                localSettingManager.updateHistoryGridColumns(history)
-                localSettingManager.updateSearchGridColumns(search)
-                onDismiss()
-            },
-            onDismiss = onDismiss
-        )
-        return
-    }
-    val themeSelectOptionList by remember(localSetting.themeList) {
-        derivedStateOf { localSetting.themeList.map { SelectOption(themeTextMap[it].orEmpty(), it) } }
-    }
-    val launcherDisguiseOptionList by remember {
-        derivedStateOf { LauncherDisguise.entries.map { SelectOption(it.label, it.id) } }
-    }
-    val prefetchCountOptionList by remember {
-        derivedStateOf {
-            listOf(
-                SelectOption("\u5173\u95ed", "0"),
-                SelectOption("\u4e00\u5f20", "1"),
-                SelectOption("\u4e24\u5f20", "2"),
-                SelectOption("\u4e09\u5f20", "3"),
-                SelectOption("\u56db\u5f20", "4"),
-                SelectOption("\u4e94\u5f20", "5"),
-                SelectOption("\u516d\u5f20", "6")
-            )
-        }
-    }
-    val readModeOptionList by remember {
-        derivedStateOf {
-            listOf(
-                SelectOption("\u6eda\u52a8", "scroll"),
-                SelectOption("\u7ffb\u9875", "page"),
-                SelectOption("\u70b9\u51fb", "tap")
-            )
-        }
-    }
-    val readTapModeOptionList by remember {
-        derivedStateOf {
-            listOf(
-                SelectOption("\u9ed8\u8ba4\u533a\u57df", "default"),
-                SelectOption("\u5de6\u53f3\u4e24\u4fa7", "side")
-            )
-        }
-    }
-    val notificationOptionList by remember {
-        derivedStateOf {
-            listOf(
-                SelectOption("\u5f00\u542f\u5e76\u663e\u793a\u6f2b\u753b\u540d", NOTIFICATION_ON_WITH_NAME),
-                SelectOption("\u5f00\u542f\u4f46\u4e0d\u663e\u793a\u6f2b\u753b\u540d", NOTIFICATION_ON_WITHOUT_NAME),
-                SelectOption("\u5173\u95ed", NOTIFICATION_OFF)
-            )
-        }
-    }
-    val readDecodeConcurrencyOptionList by remember {
-        derivedStateOf {
-            listOf(
-                SelectOption("1", "1"),
-                SelectOption("2\uff08\u63a8\u8350\uff09", "2"),
-                SelectOption("3", "3"),
-                SelectOption("4", "4")
-            )
-        }
+private fun ChoicePanel(panel: Panel, value: LocalSetting, settings: LocalSettingManager, close: () -> Unit) {
+    val (title, selected, choices) = when (panel) {
+        Panel.Theme -> Triple("主题", value.theme, themeLabels.filterKeys { it in value.themeList })
+        Panel.ReadMode -> Triple("阅读模式", value.readMode, readingModes)
+        Panel.TapMode -> Triple("点击翻页", value.readTapMode, tapModes)
+        Panel.Prefetch -> Triple("图片预加载", value.prefetchCount.toString(), prefetchLabels)
+        Panel.Decode -> Triple("同时解码图片数", value.readDecodeConcurrency.toString(), decodeLabels)
+        Panel.Notification -> Triple("下载通知", value.notificationMode(), notificationLabels)
+        else -> return
     }
     SelectDialog(
-        title = settingTitle(settingType),
-        value = settingValue(settingType, localSetting),
-        selectOptionList = when (settingType) {
-            is SettingType.Theme -> themeSelectOptionList
-            is SettingType.LauncherDisguise -> launcherDisguiseOptionList
-            is SettingType.PrefetchCount -> prefetchCountOptionList
-            is SettingType.ReadMode -> readModeOptionList
-            is SettingType.ReadTapMode -> readTapModeOptionList
-            is SettingType.NotificationManagement -> notificationOptionList
-            is SettingType.ReadDecodeConcurrency -> readDecodeConcurrencyOptionList
+        title = title, value = selected, selectOptionList = choices.map { (key, label) -> SelectOption(label, key) },
+        mirrorSelection = panel == Panel.Theme,
+        onSelect = { result ->
+            when (panel) {
+                Panel.Theme -> settings.updateTheme(result)
+                Panel.ReadMode -> settings.updateReadMode(result)
+                Panel.TapMode -> settings.updateReadTapMode(result)
+                Panel.Prefetch -> settings.updatePrefetchCount(result)
+                Panel.Decode -> settings.updateReadDecodeConcurrency(result.toInt())
+                Panel.Notification -> settings.updateNotificationSettings(show = result != "off", showName = result == "named")
+            }
+            close()
         },
-        onSelect = {
-            when (settingType) {
-                is SettingType.Theme -> localSettingManager.updateTheme(it)
-                is SettingType.LauncherDisguise -> localSettingManager.updateLauncherDisguise(it)
-                is SettingType.PrefetchCount -> localSettingManager.updatePrefetchCount(it)
-                is SettingType.ReadMode -> localSettingManager.updateReadMode(it)
-                is SettingType.ReadTapMode -> localSettingManager.updateReadTapMode(it)
-                is SettingType.NotificationManagement -> {
-                    localSettingManager.updateNotificationSettings(
-                        show = it != NOTIFICATION_OFF,
-                        showName = it == NOTIFICATION_ON_WITH_NAME
+        onDismissRequest = close
+    )
+}
+
+@Composable
+private fun LauncherDialog(current: LauncherDisguise, close: () -> Unit, commit: (LauncherDisguise) -> Unit) {
+    var selection by rememberSaveable { mutableStateOf(current) }
+    AlertDialog(
+        onDismissRequest = close, title = { Text("选择桌面图标") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                LauncherDisguise.entries.forEach { icon ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                            .selectable(selection == icon, role = Role.RadioButton, onClick = { selection = icon })
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        val resource = when (icon) {
+                            LauncherDisguise.Default -> R.drawable.app_logo
+                            LauncherDisguise.SystemTools -> R.drawable.ic_launcher_system_tools
+                            LauncherDisguise.Gallery -> R.drawable.ic_launcher_gallery
+                        }
+                        Image(painterResource(resource), null, Modifier.size(44.dp).clip(MaterialTheme.shapes.medium))
+                        Text(icon.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        RadioButton(selected = selection == icon, onClick = null)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { commit(selection) }, enabled = selection != current) { Text("应用") } },
+        dismissButton = { TextButton(onClick = close) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun GridDialog(current: List<Int>, close: () -> Unit, commit: (List<Int>) -> Unit) {
+    var sizes by remember { mutableStateOf(current) }
+    val names = listOf("首页", "收藏", "下载", "历史", "搜索")
+    AlertDialog(
+        onDismissRequest = close, title = { Text("网格列数") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                names.forEachIndexed { index, title ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        Text(gridColumnsText(sizes[index]), color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                    Slider(
+                        value = sizes[index].toFloat(),
+                        onValueChange = { position ->
+                            val n = position.roundToInt()
+                            if (n != sizes[index]) sizes = sizes.toMutableList().apply { set(index, n) }
+                        },
+                        valueRange = 0f..6f, steps = 5
                     )
                 }
-                is SettingType.ReadDecodeConcurrency -> localSettingManager.updateReadDecodeConcurrency(it.toIntOrNull() ?: 2)
             }
-            onDismiss()
         },
-        onDismissRequest = onDismiss
+        confirmButton = { TextButton(onClick = { commit(sizes) }) { Text("应用") } },
+        dismissButton = { TextButton(onClick = close) { Text("取消") } }
     )
 }
 
 @Composable
-private fun AllGridColumnSliderDialog(
-    homeColumns: Int,
-    collectColumns: Int,
-    downloadColumns: Int,
-    historyColumns: Int,
-    searchColumns: Int,
-    onConfirm: (Int, Int, Int, Int, Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var home by remember { mutableStateOf(homeColumns.toFloat()) }
-    var collect by remember { mutableStateOf(collectColumns.toFloat()) }
-    var download by remember { mutableStateOf(downloadColumns.toFloat()) }
-    var history by remember { mutableStateOf(historyColumns.toFloat()) }
-    var search by remember { mutableStateOf(searchColumns.toFloat()) }
-
-    @Composable
-    fun SliderRow(
-        icon: ImageVector,
-        label: String,
-        value: Float,
-        onChange: (Float) -> Unit,
-    ) {
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary)
-                    Text(label, style = MaterialTheme.typography.bodyLarge)
-                }
-                Text(
-                    text = if (value <= 0f) "自适应" else "${value.toInt()} 列",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Slider(
-                value = value,
-                onValueChange = onChange,
-                valueRange = 0f..6f,
-                steps = 5,
-            )
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("网格列数") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "拖动滑块设置各页面每行显示的漫画数量，0 = 自适应",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                SliderRow(Icons.Rounded.Home, "首页", home) { home = it }
-                SliderRow(Icons.Rounded.Bookmarks, "收藏夹", collect) { collect = it }
-                SliderRow(Icons.Rounded.Download, "缓存", download) { download = it }
-                SliderRow(Icons.Rounded.History, "历史记录", history) { history = it }
-                SliderRow(Icons.Rounded.Search, "搜索", search) { search = it }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(home.toInt(), collect.toInt(), download.toInt(), history.toInt(), search.toInt()) }) {
-                Text("确定")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
-}
-
-
-@Composable
-private fun SettingsSection(
-    title: String,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            modifier = Modifier.padding(horizontal = 4.dp),
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-        ) {
+internal fun SettingsSection(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        if (title != null) Text(title, Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface) {
             Column(content = content)
         }
     }
 }
 
 @Composable
-private fun SettingsRow(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    onClick: () -> Unit
-) {
-    SettingsBaseRow(
-        icon = icon,
-        title = title,
-        value = value,
-        onClick = onClick,
-        trailingContent = {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    )
+internal fun SettingsRow(icon: ImageVector, title: String, value: String = "", onClick: () -> Unit) {
+    SettingRowContent(icon, title, "", Modifier.clickable(onClick = onClick), value = value) {
+        Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
-private fun SettingsSwitchRow(
-    icon: ImageVector,
-    title: String,
-    value: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+internal fun SettingsSwitchRow(
+    icon: ImageVector, title: String, value: Boolean, onCheckedChange: (Boolean) -> Unit,
+    description: String = "", enabled: Boolean = true,
 ) {
-    SettingsBaseRow(
-        icon = icon,
-        title = title,
-        value = if (value) "\u5f00\u542f" else "\u5173\u95ed",
-        onClick = { onCheckedChange(!value) },
-        trailingContent = {
-            Switch(
-                checked = value,
-                onCheckedChange = onCheckedChange
-            )
-        }
-    )
+    SettingRowContent(
+        icon, title, description, Modifier.toggleable(value, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+    ) {
+        Switch(checked = value, onCheckedChange = null, enabled = enabled)
+    }
 }
 
 @Composable
-private fun SettingsBaseRow(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    onClick: () -> Unit,
-    trailingContent: @Composable () -> Unit
+private fun SettingRowContent(
+    icon: ImageVector, title: String, subtitle: String, modifier: Modifier, value: String = "",
+    accessory: @Composable () -> Unit
 ) {
+    val stacked = value.isNotEmpty() && androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f
+    val secondary = if (stacked) value else subtitle
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
-        leadingContent = {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        modifier = Modifier.size(22.dp),
-                        imageVector = icon,
-                        contentDescription = null
-                    )
-                }
+        modifier = modifier.heightIn(min = 56.dp),
+        leadingContent = { Icon(icon, null, Modifier.size(23.dp), tint = MaterialTheme.colorScheme.primary) },
+        headlineContent = { Text(title, style = MaterialTheme.typography.bodyLarge) },
+        supportingContent = if (secondary.isNotBlank()) {
+            { Text(secondary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        } else null,
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (!stacked && value.isNotEmpty()) Text(
+                    value, modifier = Modifier.widthIn(max = 112.dp), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                accessory()
             }
         },
-        headlineContent = { Text(text = title, style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = {
-            Text(
-                text = value,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        },
-        trailingContent = trailingContent,
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
     )
-}
-
-private fun prefetchText(value: Int): String {
-    return when (value) {
-        0 -> "\u5173\u95ed"
-        1 -> "\u4e00\u5f20"
-        2 -> "\u4e24\u5f20"
-        3 -> "\u4e09\u5f20"
-        else -> "$value \u5f20"
-    }
-}
-
-private fun readModeText(value: String): String {
-    return when (value) {
-        "scroll" -> "\u6eda\u52a8"
-        "page" -> "\u7ffb\u9875"
-        "tap" -> "\u70b9\u51fb"
-        else -> "\u6eda\u52a8"
-    }
-}
-
-private fun notificationText(localSetting: LocalSetting): String {
-    return when {
-        !localSetting.showComicCacheNotification -> "\u5173\u95ed"
-        localSetting.showComicCacheNotificationName -> "\u5f00\u542f\u5e76\u663e\u793a\u6f2b\u753b\u540d"
-        else -> "\u5f00\u542f\u4f46\u4e0d\u663e\u793a\u6f2b\u753b\u540d"
-    }
-}
-
-private fun settingTitle(type: SettingType): String {
-    return when (type) {
-        is SettingType.Theme -> "\u4e3b\u9898"
-        is SettingType.LauncherDisguise -> "\u56fe\u6807\u4f2a\u88c5"
-        is SettingType.PrefetchCount -> "\u56fe\u7247\u9884\u52a0\u8f7d"
-        is SettingType.ReadMode -> "\u9605\u8bfb\u6a21\u5f0f"
-        is SettingType.ReadTapMode -> "\u70b9\u51fb\u7ffb\u56fe"
-        is SettingType.NotificationManagement -> "\u901a\u77e5\u7ba1\u7406"
-        is SettingType.AllGridColumns -> "\u7f51\u683c\u5217\u6570"
-        is SettingType.ReadDecodeConcurrency -> "\u5e76\u53d1\u89e3\u7801\u6570"
-    }
-}
-
-private fun settingValue(type: SettingType, localSetting: LocalSetting): String {
-    return when (type) {
-        is SettingType.Theme -> localSetting.theme
-        is SettingType.LauncherDisguise -> LauncherDisguise.fromId(localSetting.launcherDisguise).id
-        is SettingType.PrefetchCount -> "${localSetting.prefetchCount}"
-        is SettingType.ReadMode -> localSetting.readMode
-        is SettingType.ReadTapMode -> localSetting.readTapMode
-        is SettingType.NotificationManagement -> when {
-            !localSetting.showComicCacheNotification -> NOTIFICATION_OFF
-            localSetting.showComicCacheNotificationName -> NOTIFICATION_ON_WITH_NAME
-            else -> NOTIFICATION_ON_WITHOUT_NAME
-        }
-        is SettingType.AllGridColumns -> ""
-        is SettingType.ReadDecodeConcurrency -> "${localSetting.readDecodeConcurrency}"
-    }
 }

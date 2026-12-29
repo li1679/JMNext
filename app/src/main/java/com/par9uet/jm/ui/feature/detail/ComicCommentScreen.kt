@@ -1,229 +1,123 @@
 package com.par9uet.jm.ui.feature.detail
 
-import com.par9uet.jm.navigation.LocalMainNavController
-
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ThumbUp
-import androidx.compose.material.icons.filled.ThumbUpOffAlt
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
-import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
+import com.par9uet.jm.core.designsystem.liquid.*
 import com.par9uet.jm.core.model.Comment
 import com.par9uet.jm.domain.store.UserManager
+import com.par9uet.jm.navigation.LocalMainNavController
 import com.par9uet.jm.ui.component.Comment
 import com.par9uet.jm.ui.component.CommentSkeleton
 import com.par9uet.jm.ui.component.CommonScaffold
 import com.par9uet.jm.ui.component.PullRefreshAndLoadMoreGrid
-import com.par9uet.jm.ui.feature.detail.ComicDetailViewModel
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinActivityViewModel
 
 @Composable
-private fun CommentListSkeleton() {
-    FlowRow(
-        modifier = Modifier.padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        for (i in 0 until 10) {
-            key(i) {
-                CommentSkeleton()
-            }
+private fun ReplyComment(comment: Comment, onReply: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val displayName = comment.nickname.ifBlank { comment.username }
+    val text = remember(comment.content, displayName, primary) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = primary)) { append("$displayName：") }
+            append(comment.content)
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        IconButton(onClick = onReply, modifier = Modifier.jellyPress()) {
+            Icon(Icons.AutoMirrored.Outlined.Reply, "回复 $displayName", Modifier.size(20.dp))
         }
     }
 }
 
 @Composable
-private fun ReplyComment(
-    comment: Comment,
-    onReply: () -> Unit,
+private fun Discussion(
+    comment: Comment, liked: Boolean, confirmedCount: Int?, pending: Boolean,
+    onReply: (Comment) -> Unit, onLike: () -> Unit
 ) {
-    val annotatedString = buildAnnotatedString {
-        withStyle(
-            style = SpanStyle(
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-        ) {
-            append(comment.username)
+    var visibleReplies by rememberSaveable(comment.id) { mutableIntStateOf(0) }
+    var revealed by rememberSaveable(comment.id) { mutableStateOf(!comment.spoiler) }
+    val replies = comment.replyCommentList
+    if (!revealed) {
+        TextButton(onClick = { revealed = true }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.VisibilityOff, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("显示剧透内容")
         }
-        append(": ")
-        append(AnnotatedString.fromHtml(htmlString = comment.content).trim())
+        return
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            modifier = Modifier.weight(1f),
-            text = annotatedString,
-            softWrap = true,
-            fontSize = 12.sp
-        )
-        TextButton(
-            modifier = Modifier.height(28.dp),
-            contentPadding = PaddingValues(horizontal = 4.dp),
-            onClick = onReply
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.Reply,
-                contentDescription = "回复 ${comment.username}",
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(3.dp))
-            Text("回复", fontSize = 11.sp)
-        }
-    }
-}
-
-@Composable
-private fun CommentWithAction(
-    comment: Comment,
-    isLiked: Boolean,
-    onReply: ((Comment) -> Unit)? = null,
-    onLike: (() -> Unit)? = null,
-) {
-    var repliesExpanded by remember { mutableStateOf(false) }
-    val replyCount = comment.replyCommentList.size
-
     Comment(comment) {
         Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
-                    modifier = Modifier.height(30.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    onClick = { onReply?.invoke(comment) }
+                    onClick = { onReply(comment) }, enabled = comment.id > 0,
+                    contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.jellyPress()
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Reply,
-                        contentDescription = "回复",
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "回复", fontSize = 12.sp)
+                    Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("回复")
                 }
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
                 TextButton(
-                    modifier = Modifier.height(30.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    onClick = { onLike?.invoke() }
+                    onClick = onLike, enabled = !liked && !pending && comment.id > 0,
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    modifier = Modifier.jellyPress().particleBurst(if (liked) 1 else 0)
                 ) {
+                    val tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     Icon(
-                        imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Default.ThumbUpOffAlt,
-                        contentDescription = "点赞",
-                        modifier = Modifier.size(14.dp),
-                        tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        if (liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                        if (liked) "已点赞" else "点赞", Modifier.size(18.dp), tint = tint
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "${comment.likeCount + (if (isLiked) 1 else 0)}",
-                        fontSize = 12.sp,
-                        color = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text((confirmedCount ?: comment.likeCount).toString(), color = tint)
                 }
             }
-            // 有回复时显示展开/折叠按钮
-            if (replyCount > 0) {
-                Spacer(modifier = Modifier.height(4.dp))
-                TextButton(
-                    modifier = Modifier.height(28.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    onClick = { repliesExpanded = !repliesExpanded }
-                ) {
-                    Icon(
-                        imageVector = if (repliesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (repliesExpanded) "收起回复" else "展开 $replyCount 条回复",
-                        fontSize = 12.sp
-                    )
+            if (replies.isNotEmpty()) {
+                HorizontalDivider(thickness = Dp.Hairline)
+                // 长回复串按需展开，折叠时不创建所有子节点。
+                repeat(minOf(visibleReplies, replies.size)) { index ->
+                    val reply = replies[index]
+                    key(reply.id, index) { ReplyComment(reply) { onReply(reply) } }
                 }
-                if (repliesExpanded) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                            comment.replyCommentList.forEach {
-                                key(it.id) {
-                                    ReplyComment(
-                                        comment = it,
-                                        onReply = { onReply?.invoke(it) }
-                                    )
-                                    if (it != comment.replyCommentList.last()) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(vertical = 4.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                    }
-                                }
-                            }
+                FlowRow {
+                    if (visibleReplies < replies.size) {
+                        TextButton(onClick = { visibleReplies += 5 }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+                            Text(if (visibleReplies == 0) "查看回复 · ${replies.size}" else "再看 ${minOf(5, replies.size - visibleReplies)} 条")
                         }
+                    }
+                    if (visibleReplies > 0) TextButton(onClick = { visibleReplies = 0 }) {
+                        Icon(Icons.Rounded.ExpandLess, null, Modifier.size(18.dp))
+                        Text("收起")
                     }
                 }
             }
@@ -237,266 +131,151 @@ fun ComicCommentArea(
     modifier: Modifier = Modifier,
     useScaffold: Boolean = false,
     comicDetailViewModel: ComicDetailViewModel = koinActivityViewModel(),
-    userManager: UserManager = getKoin().get(),
+    userManager: UserManager = getKoin().get()
 ) {
-    val focusManager = LocalFocusManager.current
-    val mainNavController = LocalMainNavController.current
-    val isLogin by userManager.isLoginState.collectAsStateWithLifecycle()
-    val commentInputFocusRequester = remember { FocusRequester() }
-    val commentLazyPagingItems = comicDetailViewModel.commentPager.collectAsLazyPagingItems()
-    val likedCommentIds by comicDetailViewModel.likedCommentIds.collectAsStateWithLifecycle()
-    var replyComment by remember(comicId) { mutableStateOf<Comment?>(null) }
+    val focus = LocalFocusManager.current
+    val nav = LocalMainNavController.current
+    val account by userManager.userState.collectAsStateWithLifecycle()
+    val uid = account.data?.id ?: 0
+    val requester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val pages = comicDetailViewModel.commentPager.collectAsLazyPagingItems()
+    val likes by comicDetailViewModel.likedComments.collectAsStateWithLifecycle()
+    val pending by comicDetailViewModel.pending.collectAsStateWithLifecycle()
+    val sending by comicDetailViewModel.commentComicState.collectAsStateWithLifecycle()
+    val detail by comicDetailViewModel.comicDetailState.collectAsStateWithLifecycle()
+    val comic = detail.data.takeIf { comicDetailViewModel.isShowing(comicId, uid) }
+    var replyId by rememberSaveable(comicId, uid) { mutableStateOf<Int?>(null) }
+    var replyName by rememberSaveable(comicId, uid) { mutableStateOf("") }
+    var draft by rememberSaveable(comicId, uid) { mutableStateOf("") }
 
-    // 评论页独立使用时拉取漫画详情，用于在标题栏显示漫画标题与 JM 编码
-    val comicDetailState by comicDetailViewModel.comicDetailState.collectAsStateWithLifecycle()
-    LaunchedEffect(comicId) {
+    LaunchedEffect(comicId, uid) {
         comicDetailViewModel.changeCommentComicId(comicId)
-        // 仅当当前详情不是该漫画时才拉取
-        if (comicDetailState.data?.id != comicId) {
-            comicDetailViewModel.getComicDetail(comicId)
-        }
+        comicDetailViewModel.open(comicId)
     }
 
-    val inputBar: @Composable () -> Unit = {
-        CommentInputBar(
-            comicId = comicId,
-            isLogin = isLogin,
-            replyComment = replyComment,
-            onReplyCancel = { replyComment = null },
-            commentLazyPagingItems = commentLazyPagingItems,
-            commentInputFocusRequester = commentInputFocusRequester,
-            comicDetailViewModel = comicDetailViewModel,
-            onLogin = { mainNavController.navigate("login") },
-            onSuccess = {
-                replyComment = null
-                focusManager.clearFocus()
-            }
+    fun login() = nav.navigate("login") { launchSingleTop = true }
+    fun send() {
+        if (uid <= 0 || sending.isLoading || draft.isBlank()) return
+        comicDetailViewModel.comment(draft.trim(), comicId, replyId) {
+            draft = ""
+            replyId = null
+            focus.clearFocus()
+            pages.refresh()
+        }
+    }
+    val editor: @Composable () -> Unit = {
+        CommentBar(
+            isLogin = uid > 0, reply = replyName.takeIf { replyId != null },
+            dismissReply = { replyId = null },
+            text = draft, change = { draft = it },
+            requester = requester, pending = sending.isLoading, login = ::login, send = ::send
         )
     }
-
-    if (useScaffold) {
-        LaunchedEffect(isLogin) {
-            if (!isLogin) {
-                mainNavController.navigate("login")
-            }
-        }
-        // 标题：优先显示漫画标题，否则显示"评论"
-        val comicTitle = comicDetailState.data?.let { "${it.name} · JM${it.id}" } ?: "评论"
-        CommonScaffold(title = comicTitle, bottomBar = inputBar) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Spacer(modifier = Modifier.weight(1f))
-                IconButton(
-                    onClick = { commentLazyPagingItems.refresh() },
-                    enabled = commentLazyPagingItems.loadState.refresh !is LoadState.Loading
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "\u5237\u65b0\u8bc4\u8bba")
-                }
-            }
-            CommentList(
-                modifier = modifier,
-                commentLazyPagingItems = commentLazyPagingItems,
-                isLogin = isLogin,
-                likedCommentIds = likedCommentIds,
-                onLogin = { mainNavController.navigate("login") },
-                onReply = {
-                    focusManager.clearFocus()
-                    commentInputFocusRequester.requestFocus()
-                    replyComment = it
-                },
-                onLike = { commentId ->
-                    if (isLogin) {
-                        comicDetailViewModel.likeComment(commentId)
-                    } else {
-                        mainNavController.navigate("login")
-                    }
-                }
-            )
-        }
-    } else {
-        Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    modifier = Modifier.weight(1f),
-                    text = "\u8bc4\u8bba",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                IconButton(
-                    onClick = { commentLazyPagingItems.refresh() },
-                    enabled = commentLazyPagingItems.loadState.refresh !is LoadState.Loading
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "\u5237\u65b0\u8bc4\u8bba")
-                }
-            }
-            HorizontalDivider()
-            CommentList(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                commentLazyPagingItems = commentLazyPagingItems,
-                isLogin = isLogin,
-                likedCommentIds = likedCommentIds,
-                onLogin = { mainNavController.navigate("login") },
-                onReply = {
-                    focusManager.clearFocus()
-                    commentInputFocusRequester.requestFocus()
-                    replyComment = it
-                },
-                onLike = { commentId ->
-                    if (isLogin) {
-                        comicDetailViewModel.likeComment(commentId)
-                    } else {
-                        mainNavController.navigate("login")
-                    }
-                }
-            )
-            inputBar()
-        }
-    }
-}
-
-@Composable
-private fun CommentList(
-    modifier: Modifier = Modifier,
-    commentLazyPagingItems: LazyPagingItems<Comment>,
-    isLogin: Boolean,
-    likedCommentIds: Set<Int>,
-    onLogin: () -> Unit,
-    onReply: (Comment) -> Unit,
-    onLike: (Int) -> Unit
-) {
-    if (commentLazyPagingItems.loadState.refresh is LoadState.Loading && commentLazyPagingItems.itemCount == 0) {
-        Column(modifier = modifier) {
-            CommentListSkeleton()
-        }
-        return
-    }
-    PullRefreshAndLoadMoreGrid(
-        modifier = modifier,
-        lazyPagingItems = commentLazyPagingItems,
-        key = { it.id },
-        columns = GridCells.Fixed(1),
-        enablePullRefresh = false
-    ) {
-        CommentWithAction(
-            comment = it,
-            isLiked = it.id in likedCommentIds,
-            onReply = { targetComment ->
-                if (isLogin) {
-                    onReply(targetComment)
-                } else {
-                    onLogin()
-                }
-            },
-            onLike = { onLike(it.id) }
-        )
-    }
-}
-
-@Composable
-private fun CommentInputBar(
-    comicId: Int,
-    isLogin: Boolean,
-    replyComment: Comment?,
-    onReplyCancel: () -> Unit,
-    commentLazyPagingItems: LazyPagingItems<Comment>,
-    commentInputFocusRequester: FocusRequester,
-    comicDetailViewModel: ComicDetailViewModel,
-    onLogin: () -> Unit,
-    onSuccess: () -> Unit,
-) {
-    if (!isLogin) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding(),
-            tonalElevation = 3.dp,
-            color = MaterialTheme.colorScheme.surfaceContainer
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 72.dp)
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "\u767b\u5f55\u540e\u53d1\u8868\u8bc4\u8bba",
-                    modifier = Modifier.weight(1f),
+    val title: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("评论 · JM$comicId", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (comic != null) Text(
+                    comic.name, style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Button(onClick = onLogin) {
-                    Text("\u767b\u5f55")
+            }
+            IconButton(
+                onClick = { pages.refresh() }, enabled = pages.loadState.refresh !is LoadState.Loading,
+                modifier = Modifier.jellyPress()
+            ) { Icon(Icons.Rounded.Refresh, "刷新评论") }
+        }
+    }
+    val content: @Composable (Modifier) -> Unit = { layout ->
+        Box(layout, contentAlignment = Alignment.TopCenter) {
+            val container = Modifier.widthIn(max = 700.dp).fillMaxSize()
+            if (pages.loadState.refresh is LoadState.Loading && pages.itemCount == 0) {
+                LazyColumn(
+                    modifier = container, contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) { items(6) { CommentSkeleton() } }
+            } else {
+                PullRefreshAndLoadMoreGrid(
+                    modifier = container, lazyPagingItems = pages,
+                    key = { item -> "${item.id}:${item.time}:${item.content.hashCode()}" },
+                    columns = GridCells.Fixed(1), contentPadding = PaddingValues(14.dp)
+                ) { item ->
+                    Discussion(
+                        comment = item, liked = item.id in likes, confirmedCount = likes[item.id],
+                        pending = "vote:${item.id}" in pending,
+                        onReply = { target ->
+                            if (uid <= 0) login()
+                            else if (!sending.isLoading) {
+                                replyId = target.id
+                                replyName = target.nickname.ifBlank { target.username }
+                                requester.requestFocus()
+                                keyboard?.show()
+                            }
+                        },
+                        onLike = {
+                            if (uid <= 0) login() else comicDetailViewModel.likeComment(comicId, item.id)
+                        }
+                    )
                 }
             }
         }
+    }
+    if (useScaffold) {
+        CommonScaffold(title = "评论", titleContent = title, bottomBar = editor) { content(modifier.fillMaxSize()) }
     } else {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding(),
-            tonalElevation = 3.dp,
-            color = MaterialTheme.colorScheme.surfaceContainer
-        ) {
-            val textFieldState = rememberTextFieldState()
-            val commentComicState by comicDetailViewModel.commentComicState.collectAsStateWithLifecycle()
-            fun comment() {
-                val content = textFieldState.text.toString().trim()
-                if (content.isBlank()) return
-                comicDetailViewModel.comment(content, comicId, replyComment?.id) {
-                    textFieldState.edit {
-                        replace(0, length, "")
-                    }
-                    commentLazyPagingItems.refresh()
-                    onSuccess()
+        Column(modifier) {
+            title()
+            content(Modifier.weight(1f).fillMaxWidth())
+            editor()
+        }
+    }
+}
+
+@Composable
+private fun CommentBar(
+    isLogin: Boolean, reply: String?, dismissReply: () -> Unit,
+    text: String, change: (String) -> Unit, requester: FocusRequester, pending: Boolean,
+    login: () -> Unit, send: () -> Unit,
+) {
+    Box(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(Modifier.widthIn(max = 700.dp).fillMaxWidth().lightSweep(pending).liquidGlass().padding(6.dp)) {
+            if (reply != null) {
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "回复 $reply", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.primary
+                    )
+                    IconButton(onClick = dismissReply, enabled = !pending) { Icon(Icons.Rounded.Close, "取消回复") }
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 80.dp)
-                    .padding(12.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(commentInputFocusRequester),
-                    state = textFieldState,
-                    placeholder = {
-                        Text(
-                            text = if (replyComment == null) {
-                                "\u53d1\u8868\u8bc4\u8bba"
-                            } else {
-                                "\u56de\u590d ${replyComment.username}"
-                            }
-                        )
-                    },
-                    shape = MaterialTheme.shapes.large,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    onKeyboardAction = { comment() }
-                )
-                if (replyComment != null) {
-                    IconButton(onClick = onReplyCancel) {
-                        Icon(Icons.Default.Close, contentDescription = "\u53d6\u6d88\u56de\u590d")
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!isLogin) {
+                    Button(onClick = login, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).jellyPress()) {
+                        Text("登录后评论")
                     }
-                }
-                IconButton(enabled = !commentComicState.isLoading, onClick = { comment() }) {
-                    if (commentComicState.isLoading) {
-                        CircularProgressIndicator(
-                            color = ButtonDefaults.buttonColors().disabledContainerColor,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    } else {
-                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "\u53d1\u9001")
+                } else {
+                    TextField(
+                        value = text, onValueChange = change, readOnly = pending,
+                        modifier = Modifier.weight(1f).focusRequester(requester),
+                        placeholder = { Text(if (reply == null) "写评论" else "写回复") },
+                        maxLines = 4,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { send() })
+                    )
+                    FilledIconButton(
+                        enabled = !pending && text.isNotBlank(), onClick = send,
+                        modifier = Modifier.size(48.dp).jellyPress()
+                    ) {
+                        if (pending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.AutoMirrored.Outlined.Send, "发送")
                     }
                 }
             }

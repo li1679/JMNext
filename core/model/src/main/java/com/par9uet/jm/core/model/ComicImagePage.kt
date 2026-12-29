@@ -6,4 +6,12 @@ data class ComicImagePage(
     val photoId: Int,
     val scrambleId: Int,
     val speed: String,
+    val strips: List<Int> = emptyList(),
+)
+
+data class ReaderChapter(
+    val chapter: ComicImagePage,
+    val historyId: Int,
+    val album: Comic?,
+    val albumError: String?,
 )

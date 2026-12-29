@@ -1,77 +1,67 @@
 package com.par9uet.jm.ui.feature.user
 
-import com.par9uet.jm.ui.feature.settings.APP_LOCK_UNLOCK_MODE_BOTH
-import com.par9uet.jm.ui.feature.settings.SetAppLockPasswordDialog
-
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Login
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.WavingHand
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.par9uet.jm.R
+import com.par9uet.jm.core.designsystem.liquid.*
 import com.par9uet.jm.core.model.APP_LOCK_TYPE_PASSWORD
 import com.par9uet.jm.core.model.APP_LOCK_TYPE_PATTERN
 import com.par9uet.jm.data.storage.LocalSettingManager
 import com.par9uet.jm.domain.store.UserManager
-import com.par9uet.jm.ui.feature.user.UserViewModel
+import com.par9uet.jm.ui.feature.settings.APP_LOCK_UNLOCK_MODE_BOTH
+import com.par9uet.jm.ui.feature.settings.ConnectionPanel
+import com.par9uet.jm.ui.feature.settings.SetAppLockPasswordDialog
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinActivityViewModel
 
-/** 首次启动引导。步骤见下方 when(step) 分支，右上角可随时跳过。 */
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class IntroPage(title: String) {
+    Start("JMNext"),
+    Warning("年龄确认"),
+    Source("连接线路"),
+    Notifications("下载通知"),
+    Lock("应用锁"),
+    Clipboard("漫画编号"),
+    Login("登录"),
+    Sign("每日签到");
+
+    val title = title
+}
+
 @Composable
 fun WelcomeScreen(
     onComplete: () -> Unit,
@@ -79,499 +69,183 @@ fun WelcomeScreen(
     userManager: UserManager = getKoin().get(),
     userViewModel: UserViewModel = koinActivityViewModel(),
 ) {
-    val localSetting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
+    val settings by localSettingManager.localSettingState.collectAsStateWithLifecycle()
     val isLogin by userManager.isLoginState.collectAsStateWithLifecycle()
-    val loginState by userViewModel.loginState.collectAsStateWithLifecycle()
+    val login by userViewModel.loginState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    var page by rememberSaveable { mutableStateOf(IntroPage.Start) }
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var granted by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
+            context, Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED)
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    val steps = IntroPage.entries
+    val progress by animateFloatAsState((page.ordinal + 1f) / steps.size, tween(210), label = "setupProgress")
 
-    var step by remember { mutableStateOf(0) }
-
-    // 提升到顶层的状态，供内容区和按钮区共享
-    var appLockEnabled by remember { mutableStateOf(localSetting.appLockEnabled) }
-    var appLockPasswordSet by remember { mutableStateOf(localSetting.appLockPassword.isNotEmpty()) }
-    var appLockPatternSet by remember { mutableStateOf(localSetting.appLockPattern.isNotEmpty()) }
-    var appLockUnlockMode by remember { mutableStateOf(localSetting.appLockUnlockMode) }
-    var showPasswordDialog by remember { mutableStateOf(false) }
-    var showPatternDialog by remember { mutableStateOf(false) }
-    var loginUsername by remember { mutableStateOf("") }
-    var loginPassword by remember { mutableStateOf("") }
-    var permissionGranted by remember { mutableStateOf(false) }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted -> permissionGranted = isGranted }
-
-    fun skipOnboarding() {
+    fun finish() {
         localSettingManager.updateOnboardingCompleted(true)
         onComplete()
     }
-
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                ),
-                title = {},
-                actions = {
-                    TextButton(onClick = { skipOnboarding() }) {
-                        Text("跳过", fontWeight = FontWeight.Medium)
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            // 当前步骤的按钮，固定在底部
-            Surface(
-                tonalElevation = 3.dp,
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 8.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 24.dp)
-                        .padding(top = 12.dp, bottom = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    when (step) {
-                        0 -> StepButtons(primaryText = "开始", onPrimary = { step = 1 })
-                        1 -> StepButtons(primaryText = "我已了解，继续", onPrimary = { step = 2 })
-                        2 -> StepButtons(primaryText = "下一步", onPrimary = { step = 3 })
-                        3 -> StepButtons(
-                            primaryText = if (permissionGranted) "已授予，下一步" else "重新请求",
-                            onPrimary = {
-                                if (permissionGranted) {
-                                    step = 4
-                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    step = 4
-                                }
-                            },
-                            secondaryText = "稍后再说",
-                            onSecondary = { step = 4 }
-                        )
-                        4 -> StepButtons(
-                            primaryText = "下一步",
-                            onPrimary = { step = 5 },
-                            secondaryText = "跳过",
-                            onSecondary = { step = 5 }
-                        )
-                        5 -> StepButtons(
-                            primaryText = "下一步",
-                            onPrimary = { step = 6 },
-                            secondaryText = "跳过",
-                            onSecondary = { step = 6 }
-                        )
-                        6 -> {
-                            if (isLogin) {
-                                StepButtons(
-                                    primaryText = "下一步",
-                                    onPrimary = { step = 7 }
-                                )
-                            } else {
-                                StepButtons(
-                                    primaryText = "登录",
-                                    onPrimary = {
-                                        if (loginUsername.isNotBlank() && loginPassword.isNotBlank()) {
-                                            userViewModel.login(loginUsername, loginPassword)
-                                        }
-                                    },
-                                    primaryEnabled = loginUsername.isNotBlank() && loginPassword.isNotBlank(),
-                                    primaryLoading = loginState.isLoading,
-                                    secondaryText = "跳过",
-                                    onSecondary = { skipOnboarding() }
-                                )
-                            }
-                        }
-                        7 -> StepButtons(
-                            primaryText = "完成",
-                            onPrimary = { skipOnboarding() }
-                        )
-                    }
-                }
-            }
-        }
-    ) { paddingValues ->
-        // 内容区：居中显示，平板模式限制宽度
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            val maxContentWidth = if (maxWidth >= 600.dp) 420.dp else maxWidth
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .widthIn(max = maxContentWidth)
-                    .verticalScroll(rememberScrollState())
-                    .imePadding()
-                    .padding(horizontal = 24.dp)
-                    .padding(top = 16.dp, bottom = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                when (step) {
-                    0 -> WelcomeStepContent()
-                    1 -> NsfwWarningStepContent()
-                    2 -> DataSourceStepContent()
-                    3 -> PermissionStepContent(
-                        granted = permissionGranted,
-                        onRequestPermission = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                permissionGranted = true
-                            }
-                        }
-                    )
-                    4 -> AppLockStepContent(
-                        enabled = appLockEnabled,
-                        passwordSet = appLockPasswordSet,
-                        patternSet = appLockPatternSet,
-                        unlockMode = appLockUnlockMode,
-                        onToggle = { enabled ->
-                            appLockEnabled = enabled
-                            localSettingManager.updateAppLockEnabled(enabled)
-                            if (!enabled) {
-                                localSettingManager.updateAppLockPassword("")
-                                localSettingManager.updateAppLockPattern("")
-                                appLockPasswordSet = false
-                                appLockPatternSet = false
-                            }
-                        },
-                        onPasswordSet = { pwd ->
-                            localSettingManager.updateAppLockPassword(pwd)
-                            appLockPasswordSet = true
-                            if (!appLockPatternSet && appLockUnlockMode != APP_LOCK_TYPE_PASSWORD) {
-                                appLockUnlockMode = APP_LOCK_TYPE_PASSWORD
-                                localSettingManager.updateAppLockUnlockMode(APP_LOCK_TYPE_PASSWORD)
-                            }
-                        },
-                        onPatternSet = { pattern ->
-                            localSettingManager.updateAppLockPattern(pattern)
-                            appLockPatternSet = true
-                            if (!appLockPasswordSet && appLockUnlockMode != APP_LOCK_TYPE_PATTERN) {
-                                appLockUnlockMode = APP_LOCK_TYPE_PATTERN
-                                localSettingManager.updateAppLockUnlockMode(APP_LOCK_TYPE_PATTERN)
-                            }
-                        },
-                        onUnlockModeSet = { mode ->
-                            appLockUnlockMode = mode
-                            localSettingManager.updateAppLockUnlockMode(mode)
-                        },
-                        onShowPasswordDialog = { showPasswordDialog = true },
-                        onShowPatternDialog = { showPatternDialog = true }
-                    )
-                    5 -> ExtractCodeStepContent(
-                        clipboardAutoDetectEnabled = localSetting.clipboardAutoDetectEnabled,
-                        onToggleClipboard = { localSettingManager.updateClipboardAutoDetectEnabled(it) }
-                    )
-                    6 -> LoginStepContent(
-                        isLogin = isLogin,
-                        loginState = loginState,
-                        username = loginUsername,
-                        password = loginPassword,
-                        onUsernameChange = { loginUsername = it.filter { ch -> ch.code in 0..127 } },
-                        onPasswordChange = { loginPassword = it.filter { ch -> ch.code in 0..127 } }
-                    )
-                    7 -> AutoSignInStepContent(
-                        enabled = localSetting.autoSignInEnabled,
-                        onToggle = { localSettingManager.updateAutoSignInEnabled(it) }
-                    )
-                }
-            }
-        }
+    fun previous() {
+        focus.clearFocus()
+        if (page.ordinal > 0) page = steps[page.ordinal - 1]
+    }
+    fun submit() {
+        if (login.isLoading || username.isBlank() || password.isBlank() || isLogin) return
+        focus.clearFocus()
+        userViewModel.login(username, password)
     }
 
-    // 密码/图案设置对话框
-    if (showPasswordDialog) {
-        SetAppLockPasswordDialog(
-            lockType = APP_LOCK_TYPE_PASSWORD,
-            onConfirm = { pwd ->
-                localSettingManager.updateAppLockPassword(pwd)
-                appLockPasswordSet = true
-                showPasswordDialog = false
-                if (!appLockPatternSet && appLockUnlockMode != APP_LOCK_TYPE_PASSWORD) {
-                    appLockUnlockMode = APP_LOCK_TYPE_PASSWORD
-                    localSettingManager.updateAppLockUnlockMode(APP_LOCK_TYPE_PASSWORD)
-                }
-            },
-            onDismiss = { showPasswordDialog = false }
-        )
+    BackHandler(enabled = page != IntroPage.Start) { previous() }
+    LaunchedEffect(isLogin) {
+        if (isLogin) password = ""
+        if (!isLogin && page == IntroPage.Sign) page = IntroPage.Login
     }
-    if (showPatternDialog) {
-        SetAppLockPasswordDialog(
-            lockType = APP_LOCK_TYPE_PATTERN,
-            onConfirm = { pattern ->
-                localSettingManager.updateAppLockPattern(pattern)
-                appLockPatternSet = true
-                showPatternDialog = false
-                if (!appLockPasswordSet && appLockUnlockMode != APP_LOCK_TYPE_PATTERN) {
-                    appLockUnlockMode = APP_LOCK_TYPE_PATTERN
-                    localSettingManager.updateAppLockUnlockMode(APP_LOCK_TYPE_PATTERN)
-                }
-            },
-            onDismiss = { showPatternDialog = false }
-        )
-    }
-}
 
-@Composable
-private fun StepHeader(
-    icon: ImageVector,
-    title: String,
-    description: String,
-) {
+    val typing = page == IntroPage.Login && !isLogin && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxSize().accountLight().safeDrawingPadding().imePadding().padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
-        )
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-/**
- * 含有开关等控制组件的步骤布局。
- * 统一居中展示：上方 StepHeader（图标+标题+说明），下方控制组件。
- * 若内容较长开关被滚动隐藏，用户仍可通过右上角"跳过"按钮跳过。
- */
-@Composable
-private fun StepWithControlLayout(
-    icon: ImageVector,
-    title: String,
-    description: String,
-    controls: @Composable () -> Unit,
-) {
-    StepHeader(icon = icon, title = title, description = description)
-    Spacer(modifier = Modifier.height(16.dp))
-    controls()
-}
-
-@Composable
-private fun StepButtons(
-    primaryText: String,
-    onPrimary: () -> Unit,
-    secondaryText: String? = null,
-    onSecondary: (() -> Unit)? = null,
-    primaryEnabled: Boolean = true,
-    primaryLoading: Boolean = false,
-) {
-    Button(
-        onClick = onPrimary,
-        enabled = primaryEnabled && !primaryLoading,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        if (primaryLoading) {
+        if (!typing) {
             Row(
+                Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary
+                if (page != IntroPage.Start) {
+                    IconButton(onClick = ::previous, modifier = Modifier.jellyPress().liquidGlass()) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "上一步")
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.weight(1f).height(4.dp),
+                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = .12f)
                 )
-                Text(primaryText)
+                if (page != IntroPage.Sign && page != IntroPage.Login) {
+                    TextButton(onClick = ::finish) { Text("跳过引导") }
+                }
             }
-        } else {
-            Text(primaryText)
         }
-    }
-    if (secondaryText != null && onSecondary != null) {
-        OutlinedButton(
-            onClick = onSecondary,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        ) {
-            Text(secondaryText)
-        }
-    }
-}
 
-@Composable
-private fun WelcomeStepContent() {
-    StepHeader(
-        icon = Icons.Rounded.WavingHand,
-        title = "欢迎使用 JM Mobile",
-        description = "本应用提供漫画浏览、下载与阅读功能。接下来将引导你完成几项基础设置，整个过程约 1 分钟。你也可以随时点击右上角跳过。"
-    )
-}
-
-@Composable
-private fun NsfwWarningStepContent() {
-    StepHeader(
-        icon = Icons.Rounded.WarningAmber,
-        title = "内容警告",
-        description = "本应用包含 NSFW（成人）内容，仅适合 18 岁及以上用户使用。继续使用即表示你已确认自己已达到法定年龄，并自愿浏览相关内容。"
-    )
-}
-
-@Composable
-private fun DataSourceStepContent() {
-    StepHeader(
-        icon = Icons.Rounded.Storage,
-        title = "数据源说明",
-        description = "本应用使用内置 API 提供漫画浏览、搜索、登录、收藏、评论与阅读功能。无需配置 API 地址，打开应用即可使用。"
-    )
-}
-
-@Composable
-private fun PermissionStepContent(
-    granted: Boolean,
-    onRequestPermission: () -> Unit
-) {
-    StepHeader(
-        icon = Icons.Rounded.Notifications,
-        title = "通知权限",
-        description = "用于下载进度通知。Android 13 及以上需要授权，低版本默认已授予。" +
-                if (granted) "\n\n状态：已授予" else "\n\n状态：未授予（可稍后在系统设置中开启）"
-    )
-    LaunchedEffect(Unit) {
-        if (!granted) onRequestPermission()
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AppLockStepContent(
-    enabled: Boolean,
-    passwordSet: Boolean,
-    patternSet: Boolean,
-    unlockMode: String,
-    onToggle: (Boolean) -> Unit,
-    onPasswordSet: (String) -> Unit,
-    onPatternSet: (String) -> Unit,
-    onUnlockModeSet: (String) -> Unit,
-    onShowPasswordDialog: () -> Unit,
-    onShowPatternDialog: () -> Unit,
-) {
-    StepWithControlLayout(
-        icon = Icons.Rounded.Lock,
-        title = "应用锁（可选）",
-        description = "为应用增加一层保护，从后台返回时需要解锁。可设置数字密码和/或图案锁，并选择解锁方式。"
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("启用应用锁", style = MaterialTheme.typography.bodyLarge)
-            Switch(
-                checked = enabled,
-                onCheckedChange = { onToggle(it) }
-            )
-        }
-        AnimatedVisibility(visible = enabled) {
+        // 每一步只保留一个可点击层，离场内容不保留触摸目标。
+        key(page) {
+            val expressive = LocalMotionPolicy.current.expressive
+            val fold = remember { Animatable(if (expressive) 0f else 1f) }
+            LaunchedEffect(Unit) { if (expressive) fold.animateTo(1f, tween(245)) }
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.weight(1f).widthIn(max = 434.dp).fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .graphicsLayer {
+                        val fraction = 1f - fold.value
+                        transformOrigin = TransformOrigin(.5f, .5f)
+                        rotationX = -9f * fraction
+                        cameraDistance = 16 * density
+                        translationY = 18.dp.toPx() * fraction
+                        alpha = .4f + .6f * fold.value
+                    }
+                    .padding(vertical = 24.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("数字密码", style = MaterialTheme.typography.bodyLarge)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (passwordSet) {
+                if (!typing) {
+                    if (page == IntroPage.Start) {
+                        Image(
+                            painterResource(R.drawable.app_logo), null,
+                            Modifier.size(94.dp).clip(MaterialTheme.shapes.extraLarge)
+                        )
+                    } else {
+                        Box(Modifier.size(80.dp).liquidGlass(26.dp), contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                when (page) {
+                                    IntroPage.Start -> Icons.Rounded.WavingHand
+                                    IntroPage.Warning -> Icons.Rounded.WarningAmber
+                                    IntroPage.Source -> Icons.Rounded.CloudSync
+                                    IntroPage.Notifications -> Icons.Rounded.Notifications
+                                    IntroPage.Lock -> Icons.Rounded.Lock
+                                    IntroPage.Clipboard -> Icons.Rounded.ContentPaste
+                                    IntroPage.Login -> Icons.AutoMirrored.Rounded.Login
+                                    IntroPage.Sign -> Icons.Rounded.CalendarMonth
+                                }, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        TextButton(onClick = onShowPasswordDialog) {
-                            Text(if (passwordSet) "重设" else "设置")
-                        }
                     }
+                    Spacer(Modifier.height(24.dp))
+                    Text(
+                        if (page == IntroPage.Login && isLogin) "已登录" else page.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(24.dp))
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                when (page) {
+                    IntroPage.Warning -> Text(
+                        "含成人内容。继续即表示你已满 18 岁，且已达到当地法定年龄。",
+                        style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center
+                    )
+                    IntroPage.Source -> Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
+                        ConnectionPanel()
+                    }
+                    IntroPage.Notifications -> Text(
+                        if (granted) "已允许通知" else "显示下载进度和完成提醒",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    IntroPage.Lock -> SetupLock(localSettingManager)
+                    IntroPage.Clipboard -> SetupSwitch(
+                        "回到前台时识别剪贴板中的编号", settings.clipboardAutoDetectEnabled,
+                        localSettingManager::updateClipboardAutoDetectEnabled
+                    )
+                    IntroPage.Login -> if (!isLogin) AccountFields(
+                        username, password,
+                        { username = it.filter { c -> c.code in 32..126 } },
+                        { password = it.filter { c -> c.code in 32..126 } },
+                        login.isLoading, login.errorMsg.takeIf { login.isError }, ::submit
+                    )
+                    IntroPage.Sign -> SetupSwitch(
+                        "启动时自动签到", settings.autoSignInEnabled,
+                        localSettingManager::updateAutoSignInEnabled
+                    )
+                    else -> Unit
+                }
+            }
+        }
+        Column(
+            Modifier.widthIn(max = 430.dp).fillMaxWidth().padding(bottom = 14.dp, top = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (page == IntroPage.Login && !isLogin) {
+                LoginAction(username.isNotBlank() && password.isNotBlank(), login.isLoading, false, ::submit)
+                if (!typing) TextButton(onClick = ::finish) { Text("暂不登录") }
+            } else {
+                Button(
+                    onClick = {
+                        when {
+                            page == IntroPage.Notifications && !granted && Build.VERSION.SDK_INT >= 33 ->
+                                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            page == IntroPage.Sign -> finish()
+                            else -> page = steps[page.ordinal + 1]
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).jellyPress()
                 ) {
-                    Text("图案锁", style = MaterialTheme.typography.bodyLarge)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (patternSet) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        TextButton(onClick = onShowPatternDialog) {
-                            Text(if (patternSet) "重设" else "设置")
-                        }
-                    }
+                    Text(
+                        when (page) {
+                            IntroPage.Start -> "开始"
+                            IntroPage.Warning -> "我已了解，继续"
+                            IntroPage.Notifications -> if (granted) "下一步" else "允许通知"
+                            IntroPage.Sign -> "完成"
+                            else -> "下一步"
+                        }, style = MaterialTheme.typography.titleMedium
+                    )
                 }
-                if (passwordSet || patternSet) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        "解锁方式",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        FilterChip(
-                            selected = unlockMode == APP_LOCK_TYPE_PASSWORD,
-                            onClick = { onUnlockModeSet(APP_LOCK_TYPE_PASSWORD) },
-                            enabled = passwordSet,
-                            label = { Text("仅密码") }
-                        )
-                        FilterChip(
-                            selected = unlockMode == APP_LOCK_TYPE_PATTERN,
-                            onClick = { onUnlockModeSet(APP_LOCK_TYPE_PATTERN) },
-                            enabled = patternSet,
-                            label = { Text("仅图案") }
-                        )
-                        FilterChip(
-                            selected = unlockMode == APP_LOCK_UNLOCK_MODE_BOTH,
-                            onClick = { onUnlockModeSet(APP_LOCK_UNLOCK_MODE_BOTH) },
-                            enabled = passwordSet && patternSet,
-                            label = { Text("图案+密码") }
-                        )
-                    }
-                    Text(
-                        text = when (unlockMode) {
-                            APP_LOCK_TYPE_PASSWORD -> "从后台返回时需输入数字密码解锁"
-                            APP_LOCK_TYPE_PATTERN -> "从后台返回时需绘制图案解锁"
-                            APP_LOCK_UNLOCK_MODE_BOTH -> "从后台返回时需先输入密码再绘制图案解锁"
-                            else -> ""
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                if (page == IntroPage.Notifications && !granted) {
+                    TextButton(onClick = { page = IntroPage.Lock }) { Text("稍后再说") }
                 }
             }
         }
@@ -579,92 +253,76 @@ private fun AppLockStepContent(
 }
 
 @Composable
-private fun ExtractCodeStepContent(
-    clipboardAutoDetectEnabled: Boolean,
-    onToggleClipboard: (Boolean) -> Unit,
-) {
-    StepWithControlLayout(
-        icon = Icons.Rounded.ContentPaste,
-        title = "提取编码功能",
-        description = "本应用提供编码提取功能：用户分享的文字中往往夹杂数字（如\"加里奥在40岁的时候...获得了882万的悬赏金\"），把所有数字拼起来就是漫画编码。\n\n在首页点击\"提取\"按钮，粘贴文字即可自动提取编码并预览漫画详情。\n\n你还可以开启\"剪切板自动检测\"：应用回到前台时自动读取剪切板，检测到编码文字会弹出跳转提示。此功能默认关闭，可在设置中开启。"
+private fun SetupSwitch(title: String, enabled: Boolean, change: (Boolean) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.toggleable(enabled, role = Role.Switch, onValueChange = change).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("剪切板自动检测", style = MaterialTheme.typography.bodyLarge)
-            Switch(checked = clipboardAutoDetectEnabled, onCheckedChange = onToggleClipboard)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Switch(enabled, onCheckedChange = null)
         }
     }
 }
 
 @Composable
-private fun LoginStepContent(
-    isLogin: Boolean,
-    loginState: com.par9uet.jm.core.model.CommonUIState<*>,
-    username: String,
-    password: String,
-    onUsernameChange: (String) -> Unit,
-    onPasswordChange: (String) -> Unit,
-) {
-    StepHeader(
-        icon = Icons.Rounded.Login,
-        title = "登录账号（可选）",
-        description = if (isLogin) {
-            "已成功登录，可继续下一步。"
-        } else {
-            "登录后可同步收藏、阅读历史、签到等。也可稍后在应用内登录。"
-        }
-    )
-    if (!isLogin) {
-        Spacer(modifier = Modifier.height(16.dp))
-        OutlinedTextField(
-            value = username,
-            onValueChange = onUsernameChange,
-            label = { Text("用户名") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-            value = password,
-            onValueChange = onPasswordChange,
-            label = { Text("密码") },
-            singleLine = true,
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (loginState.isError) {
-            Text(
-                text = loginState.errorMsg ?: "登录失败",
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
+private fun SetupLock(manager: LocalSettingManager) {
+    val settings by manager.localSettingState.collectAsStateWithLifecycle()
+    var setup by remember { mutableStateOf(settings.appLockEnabled) }
+    var method by remember { mutableStateOf<String?>(null) }
+    val pin = settings.appLockPassword.isNotEmpty()
+    val pattern = settings.appLockPattern.isNotEmpty()
+    SetupSwitch("返回应用时验证身份", setup) { enabled ->
+        setup = enabled
+        if (pin || pattern || !enabled) manager.updateAppLockEnabled(enabled)
+    }
+    AnimatedVisibility(visible = setup) {
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!pin && !pattern) Text(
+                "设置密码或图案后生效",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButton(
+                    onClick = { method = APP_LOCK_TYPE_PASSWORD },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) { Text(if (pin) "重设密码" else "数字密码") }
+                FilledTonalButton(
+                    onClick = { method = APP_LOCK_TYPE_PATTERN },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) { Text(if (pattern) "重设图案" else "图案锁") }
+            }
+            if (pin && pattern) {
+                listOf(
+                    APP_LOCK_TYPE_PASSWORD to "仅密码",
+                    APP_LOCK_TYPE_PATTERN to "仅图案",
+                    APP_LOCK_UNLOCK_MODE_BOTH to "密码和图案都需要"
+                ).forEach { (mode, title) ->
+                    FilterChip(
+                        selected = settings.appLockUnlockMode == mode,
+                        onClick = { manager.updateAppLockUnlockMode(mode) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        label = { Text(title) }
+                    )
+                }
+            }
         }
     }
-}
-
-@Composable
-private fun AutoSignInStepContent(
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-) {
-    StepWithControlLayout(
-        icon = Icons.Rounded.AutoAwesome,
-        title = "自动签到（可选）",
-        description = "已检测到登录。开启后将在每次启动应用时自动为你完成签到，省去手动操作。"
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("启用自动签到", style = MaterialTheme.typography.bodyLarge)
-            Switch(checked = enabled, onCheckedChange = onToggle)
-        }
+    method?.let { type ->
+        SetAppLockPasswordDialog(
+            lockType = type, passwordLength = settings.appLockPasswordLength,
+            onConfirm = { credential ->
+                if (type == APP_LOCK_TYPE_PASSWORD) manager.updateAppLockPassword(credential)
+                else manager.updateAppLockPattern(credential)
+                if (!pin || !pattern) manager.updateAppLockUnlockMode(type)
+                manager.updateAppLockEnabled(true)
+                method = null
+            },
+            onDismiss = { method = null }
+        )
     }
 }

@@ -1,4 +1,61 @@
-# JMNext 项目审查与待确认修改清单
+# JMNext 项目审查记录
+
+## 2.4.0 · 对照 2.3.0 的性能改动
+
+| 场景 | 减少的工作 | 保留的行为 |
+| --- | --- | --- |
+| 启动 | [应用初始化](app/src/main/java/com/par9uet/jm/JmApplication.kt) 只主动初始化本地设置、会话和下载恢复。搜索历史、阅读进度与通知渠道按需准备。启动和首次页面查询不再遍历阅读缓存。 | 本地设置决定应用锁和首次引导。后台独立启动仍能恢复队列。 |
+| 首页 | [栏目调度](domain/src/main/rust/src/engine/home.rs) 先返回本地快照；等账号恢复、页面可见、栏目选定后再联网。离屏暂停，切到远处栏目取消过时预加载。标准无签名封面跨镜像共用缓存键。 | 无快照仍可三路加载；保留手动刷新、已展示内容、滚动位置和封面尺寸检查。 |
+| 阅读 | [在线图片](domain/src/main/java/com/par9uet/jm/domain/image/ComicPicImageState.kt) 新缓存直接写入原始字节，不再逐页压缩 WebP。命中后需重排条带，旧版 WebP 无需再排。[缓存索引](domain/src/main/rust/src/cache/pages.rs) 第一次提交才补齐。 | 原分辨率、ARGB_8888、GIF、离线文件格式与下载质量不变。缓存仍有 512 MiB 限额和过期写入保护。 |
+| 内存 | [Rust 条带还原](domain/src/main/rust/src/lib.rs) 对独占、紧密排列的可变位图直接换位，仅暂存余数行。章节序列化借用 URL，最近四章以外再按累计页数约束驻留。 | 其他位图仍走双缓冲或 Canvas；不回收 Compose 正在显示的像素。 |
+| 翻页与后台 | [窗口调度](domain/src/main/rust/src/reader.rs) 滑动时允许顺向相邻页在不挤占可见页的情况下完成；后台停止解码和预读。相同位置的退出事件不再反复提交进度。 | 返回时重新调度当前范围。内存紧张时优先保留可见页，后台可释放全部页。 |
+| 动效 | [玻璃材质](core/designsystem/src/main/java/com/par9uet/jm/core/designsystem/liquid/LiquidGlass.kt) 按镜片复用着色器和模糊滤镜，工具栏收起后释放旧画面。任务进度只更新相关控件，流光和 GIF 按可见性运行。 | 保留实时背景采样、折射、粒子数量、动画时长与系统动效偏好。 |
+
+**内存计算示例**：1280 × 1809 的 ARGB_8888 页分成 10 条时，原还原路径另分配 9,262,080 字节的目标像素。原地路径暂存 9 行，即 46,080 字节。差值是单页还原期间的额外像素空间，不代表整机内存降幅。原图缓存把一次编码换成后续冷读时的条带还原；实际净耗电取决于复读比例。
+
+在同一手机上比较这两版时，分开记录冷启动至首次可操作、同一章节首读与回翻的慢帧和峰值 PSS；固定亮度、刷新率和网络，再比较连续阅读及切后台后的耗电。离线核心用例和 APK 检查不能代替这些测量。
+
+## 2.3.0 · 对照 2.2.0 的业务规则调整
+
+| 场景 | 实际变化 |
+| --- | --- |
+| 手机打包 | [应用输出](app/build.gradle.kts) 与 [Rust 构建](domain/build.gradle.kts) 共用 ARM64 配置。APK 名称和桌面导出路径使用同一命名函数。 |
+| 离线文件 | [目录管理](domain/src/main/rust/src/downloads/files.rs) 先核对已挂载的应用根目录和记录路径；先校验当前章节，再写库。整组结束后从库生成兼容的 config.json，索引生成失败不重下已完成章节。 |
+| 批量下载 | [批次展开](domain/src/main/rust/src/downloads/bulk.rs) 按作品去重并分批取章节。Android 在命令锁内提交批次令牌，Rust 直接入库，返回新增任务 ID、失败数和剩余批次标志。 |
+| 账号 | [互动回执](domain/src/main/rust/src/engine/interactions.rs) 统一收藏、指定收藏夹、点赞、追更和评论计数；[签到](domain/src/main/rust/src/engine/account.rs) 在写请求之前记录账号、日期与活动，重启后结果未确认时不自动再提交。 |
+| 内容列表 | [目录与分页](domain/src/main/rust/src/engine/catalog.rs) 为搜索、分类、周刊、历史、追更维护每轮独立游标，重试同页不丢记录。链接中的连字符不再触发排除条件。 |
+| 续读 | [进度表](domain/src/main/rust/src/store.rs) 记录已知章节归属，核对目录后合并分散的记录。在线和离线续读使用同一规则，但离线只在已完成章节里选择。 |
+| 图片与错误 | [媒体策略](domain/src/main/rust/src/media.rs) 提供封面路径、头像地址、缓存键和有效期。[错误分类](domain/src/main/rust/src/failure.rs) 返回恢复动作，阅读器据此提供重试、重载、登录或换线。预取上限遵循 0～6 张的设置。 |
+
+## 2.2.0 · 业务逻辑与 Android 执行层分工
+
+对照 2.1.0 交付源码，重点检查了从用户操作到系统调用的完整路径。具体数据格式见 [原生接口](domain/src/main/rust/README.md#jni-数据约定)。
+
+| 使用场景 | 2.2 的实际变化 |
+| --- | --- |
+| 快速翻页、跨章跳转 | [阅读调度](domain/src/main/rust/src/reader.rs) 决定释放哪些页、是否抢占预加载、下一轮发起哪些请求。预取页变成当前页时可以改用前台下载名额，还在退出的解码器仍计入预算。[Android 阅读执行器](domain/src/main/java/com/par9uet/jm/domain/image/ReaderExecution.kt) 按需创建页面状态，管理当前任务与已发布像素。 |
+| 进度恢复与长篇阅读 | [阅读历史](domain/src/main/rust/src/store.rs) 按作品查询，打开章节选择器时才读取已读章节。点续读时先提交尚未保存的位置，再确定章节。未能读取页码时，打开并退出不会覆盖已有进度。图像请求只回传页身份，不重复传完整 URL。 |
+| 阅读缓存 | [页面索引](domain/src/main/rust/src/cache/pages.rs) 在进程内记录大小和访问顺序，写入时按 512 MiB 上限淘汰，替代每写入 32 MiB 重扫目录。清理时让旧写入令牌失效。 |
+| 首页和搜索 | [首页](domain/src/main/rust/src/engine/home.rs) 合并本地快照和初始栏目，处理选择、刷新、并发上限、过期与失败，逐组返回列表变化。[搜索](domain/src/main/rust/src/search.rs) 统一解析加减号、隐藏条件和历史记录。 |
+| 暂停、重试、进程重启 | [队列](domain/src/main/rust/src/downloads/queue.rs) 管理认领、优先级、重试与批次回执。已存在的系统任务由 WorkManager 继续执行。[进度](domain/src/main/rust/src/downloads/progress.rs) 每次传入 13 字节、返回 4 字节，只更新受影响章节和分组。 |
+| 换账号、切换线路和签到 | [会话](domain/src/main/rust/src/engine/account.rs) 统一登录、恢复、退出与签到。按设备本地日期校验当日状态，收到明确结果后覆盖迟到的日历，未知结果不自动重发。 |
+| 备份及选择恢复 | [备份](domain/src/main/rust/src/backup.rs) 解析 v1/v2 和内容选择；导出下载清单时直接取数据库快照，无须先让 Android 构造整份章节列表。Android 保留 JCE 和文件授权。 |
+
+系统控件、手势、布局、页面生命周期、Bitmap、Coil、WorkManager、速度采样、通知、安装器和 Keystore 留在 Android。以上是调用路径及数据量的变化；帧率、耗电和峰值内存需要在同一设备和相同书目下比较。
+
+## 2.1.0 · 第二轮 Rust 重构
+
+对照基线为 2.0.0 的本地交付源码。下文 1.x 问题表保留为历史记录；当前构建与架构见 [README](README.md) 和 [Rust 核心说明](domain/src/main/rust/README.md)。
+
+| 2.0 仍由 Android 处理的部分 | 2.1 的实际入口与变化 |
+| --- | --- |
+| Room 下载表、页面分组、备份重建 | [downloads.rs](domain/src/main/rust/src/downloads.rs) 直接读写旧表。新任务在一个事务内去重；[列表和任务岛](domain/src/main/rust/src/downloads/shelf.rs) 按需读取汇总。Android 只把新增章节提交给 WorkManager，恢复结果使用实际回执。 |
+| 断点比对、详情与 PDF 的各自目录扫描 | [offline.rs](domain/src/main/rust/src/offline.rs) 用同一份清单决定文件身份、页序、缺页和体积。写入目录索引时核验刚完成的章节，并复用未变章节的计数。 |
+| Kotlin 拼接查询和分页后过滤、重复扫描收藏前缀 | [search.rs](domain/src/main/rust/src/search.rs) 按原始页码跨过全部被排除的页；[library.rs](domain/src/main/rust/src/library.rs) 缓存当前筛选的匹配位置，合并收藏夹回执。搜索模板是按需应用的本地条件，与账号屏蔽设置分离。 |
+| 每次视区变化都构建 JSON 和驻留页清单 | [reader.rs](domain/src/main/rust/src/reader.rs) 使用可见范围、方向和页峰值计算保留区间，返回一个 IntArray。阅读器只遍历驻留窗口，停稳后保存页码。 |
+| 独立的封面请求和版本更新客户端 | 封面、头像交给 Rust 获取，Coil 保留解码与磁盘日志；[update.rs](domain/src/main/rust/src/update.rs) 使用独立连接池检查 GitHub、选包和流式写入，不经过漫画线路。 |
+
+保留 Compose、系统任务调度、通知、文件授权、图像解码、应用安装和 Keystore。将这些系统接口再包一层 Rust，仍需返回 Android 执行，还会增加跨语言调用和生命周期管理。
 
 ## 1.1.6 实施记录
 

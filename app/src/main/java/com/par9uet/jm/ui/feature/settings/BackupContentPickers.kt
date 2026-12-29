@@ -1,47 +1,26 @@
 package com.par9uet.jm.ui.feature.settings
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Book
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Circle
-import androidx.compose.material3.BasicAlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.par9uet.jm.core.designsystem.liquid.*
 import com.par9uet.jm.domain.store.BackupContentOptions
 import com.par9uet.jm.domain.store.BackupFile
+import java.text.DateFormat
+import java.util.Date
 
-/** 备份 / 恢复的内容项选择对话框。 */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BackupContentPickerDialog(
     options: BackupContentOptions,
@@ -49,121 +28,62 @@ internal fun BackupContentPickerDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    BasicAlertDialog(onDismissRequest = onDismiss) {
-        Card(
-            modifier = Modifier.widthIn(max = 440.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            ),
-            shape = MaterialTheme.shapes.extraLarge
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "选择备份内容",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                ContentToggleRow(
-                    icon = Icons.Rounded.Info,
-                    title = "本地设置",
-                    subtitle = "标签排除、配色方案、推荐方式、网格列数、阅读设置等",
-                    checked = options.includeLocalSetting,
-                    onCheckedChange = { onChange(options.copy(includeLocalSetting = it)) }
-                )
-                ContentToggleRow(
-                    icon = Icons.Rounded.Book,
-                    title = "缓存目录",
-                    subtitle = "只备份漫画编号与章节信息，不备份图片文件",
-                    checked = options.includeComicCache,
-                    onCheckedChange = { onChange(options.copy(includeComicCache = it)) }
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) { Text("取消") }
-                    Spacer(modifier = Modifier.size(8.dp))
-                    TextButton(onClick = onConfirm) { Text("下一步", fontWeight = FontWeight.Bold) }
-                }
-            }
-        }
-    }
+    ContentPicker(null, options, onChange, onConfirm, onDismiss)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RestoreContentPickerDialog(
     backup: BackupFile,
     onConfirm: (BackupContentOptions) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var localSettingOn by remember { mutableStateOf(backup.meta.includeLocalSetting) }
-    var comicCacheOn by remember { mutableStateOf(backup.meta.includeComicCache) }
+    var options by remember(backup) {
+        mutableStateOf(BackupContentOptions(backup.meta.includeLocalSetting, backup.meta.includeComicCache))
+    }
+    ContentPicker(backup, options, { options = it }, { onConfirm(options) }, onDismiss)
+}
 
-    BasicAlertDialog(onDismissRequest = onDismiss) {
-        Card(
-            modifier = Modifier.widthIn(max = 440.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            ),
-            shape = MaterialTheme.shapes.extraLarge
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ContentPicker(
+    backup: BackupFile?, options: BackupContentOptions, change: (BackupContentOptions) -> Unit,
+    confirm: () -> Unit, dismiss: () -> Unit
+) {
+    val meta = backup?.meta
+    BasicAlertDialog(onDismissRequest = dismiss) {
+        Column(
+            Modifier.widthIn(max = 460.dp).fillMaxWidth().liquidGlass(26.dp).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "选择恢复内容",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+            Text(
+                if (meta == null) "选择备份内容" else "选择恢复内容",
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+            )
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (meta != null && meta.timestamp > 0L) Text(
+                    "备份时间  " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(meta.timestamp)),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                if (backup.meta.includeLocalSetting) {
-                    ContentToggleRow(
-                        icon = Icons.Rounded.Info,
-                        title = "本地设置",
-                        subtitle = "会覆盖当前本地设置",
-                        checked = localSettingOn,
-                        onCheckedChange = { localSettingOn = it }
-                    )
+                backup?.warning?.let { message ->
+                    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
-                if (backup.meta.includeComicCache) {
-                    ContentToggleRow(
-                        icon = Icons.Rounded.Book,
-                        title = "缓存目录",
-                        subtitle = "共 ${backup.meta.comicCacheCount} 部漫画，恢复时可选择具体内容",
-                        checked = comicCacheOn,
-                        onCheckedChange = { comicCacheOn = it }
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) { Text("取消") }
-                    Spacer(modifier = Modifier.size(8.dp))
-                    TextButton(onClick = {
-                        onConfirm(
-                            BackupContentOptions(
-                                includeLocalSetting = localSettingOn,
-                                includeComicCache = comicCacheOn,
-                            )
-                        )
-                    }) { Text("下一步", fontWeight = FontWeight.Bold) }
+                if (meta == null || meta.includeLocalSetting) ContentToggleRow(
+                    Icons.Rounded.Tune, "本地设置",
+                    if (meta == null) "不含应用锁密码与图案" else "替换本地偏好，保留本机应用锁",
+                    options.includeLocalSetting
+                ) { change(options.copy(includeLocalSetting = it)) }
+                if (meta == null || meta.includeComicCache) ContentToggleRow(
+                    Icons.Rounded.Book, "下载清单",
+                    if (meta == null) "仅含目录，不含图片" else "共 ${meta.comicCacheCount} 部，恢复时重新下载",
+                    options.includeComicCache
+                ) { change(options.copy(includeComicCache = it)) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = dismiss) { Text("取消") }
+                Spacer(Modifier.width(12.dp))
+                Button(onClick = confirm, enabled = !options.isEmpty, modifier = Modifier.jellyPress()) {
+                    Text(if (meta != null && !options.includeComicCache) "恢复设置" else "下一步")
                 }
             }
         }
@@ -171,56 +91,25 @@ internal fun RestoreContentPickerDialog(
 }
 
 @Composable
-internal fun ContentToggleRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+private fun ContentToggleRow(
+    icon: ImageVector, title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit
 ) {
-    val containerColor = if (checked) MaterialTheme.colorScheme.primaryContainer
-    else MaterialTheme.colorScheme.surfaceContainer
-    val contentColor = if (checked) MaterialTheme.colorScheme.onPrimaryContainer
-    else MaterialTheme.colorScheme.onSurface
+    val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor
+        shape = MaterialTheme.shapes.medium,
+        color = if (checked) colors.primaryContainer else colors.surface
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = onCheckedChange)
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(22.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = contentColor
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (checked) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Icon(icon, null, Modifier.size(20.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall)
             }
-            Icon(
-                imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.Circle,
-                contentDescription = null,
-                tint = if (checked) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp)
-            )
+            Checkbox(checked, onCheckedChange = null)
         }
     }
 }

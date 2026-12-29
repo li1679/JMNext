@@ -27,6 +27,5 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.gson)
-    implementation(libs.okhttp)
     implementation(libs.koin.androidx.compose)
 }

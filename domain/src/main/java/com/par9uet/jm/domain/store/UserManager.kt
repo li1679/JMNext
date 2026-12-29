@@ -1,123 +1,92 @@
 package com.par9uet.jm.domain.store
 
-import com.par9uet.jm.core.model.User
-import com.par9uet.jm.data.repository.UserRepository
-import com.par9uet.jm.data.network.Retrofit
-import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.data.storage.CookieStorage
-import com.par9uet.jm.data.storage.UserStorage
 import com.par9uet.jm.core.common.AppInitTask
 import com.par9uet.jm.core.common.AppTaskInfo
+import com.par9uet.jm.core.common.logError
 import com.par9uet.jm.core.model.CommonUIState
-import com.par9uet.jm.core.common.log
+import com.par9uet.jm.core.model.User
+import com.par9uet.jm.data.network.model.NetWorkResult
+import com.par9uet.jm.data.repository.UserRepository
+import com.par9uet.jm.data.storage.UserStorage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class UserManager(
     private val userStorage: UserStorage,
-    private val cookieStorage: CookieStorage,
     private val userRepository: UserRepository,
-    private val retrofit: Retrofit,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
 ) : AppInitTask {
-    private val _userState = MutableStateFlow(CommonUIState<User>())
-    val userState = _userState.asStateFlow()
+    private val accountLock = Mutex()
+    private val restored = CompletableDeferred<Unit>()
+    private val restoring = MutableStateFlow(true)
+    val restoringSession = restoring.asStateFlow()
+    suspend fun awaitRestored() = restored.await()
+    private val state = MutableStateFlow(CommonUIState<User>())
+    val userState = state.asStateFlow()
+    val isLoginState = state.map { (it.data?.id ?: 0) > 0 }
+        .stateIn(scope, SharingStarted.Eagerly, false)
 
-    /**
-     * 是否已登录。
-     *
-     * 必须是有当前值的 StateFlow：做成冷 Flow 的话，每个收集点都得自己传一个
-     * 初始值（此前一律传 false），而收集开始得晚一拍时，
-     * 依赖它的 `LaunchedEffect(isLogin)` 就会拿着这个假的 false 先跑一遍——
-     * 表现为已登录用户打开评论页却被弹去登录页。
-     */
-    val isLoginState: StateFlow<Boolean> = _userState
-        .map { (it.data?.id ?: 0) > 0 }
-        .stateIn(
-            scope,
-            SharingStarted.Eagerly,
-            (_userState.value.data?.id ?: 0) > 0
-        )
-
-    private val appTaskInfo = AppTaskInfo(
-        taskName = "加载上次退出前保存的用户信息",
-        sort = 4,
-    )
-
-    fun updateUser(user: User) {
-        _userState.update {
-            it.copy(
-                data = user
-            )
-        }
-        userStorage.set(user)
-    }
-
-    fun clearUser() {
-        _userState.update {
-            it.copy(
-                data = User.create()
-            )
-        }
-        retrofit.clearCookie()
-        userStorage.remove()
-        cookieStorage.remove()
-    }
-
-    suspend fun autoLogin(username: String, password: String) {
-        _userState.update {
-            it.copy(
-                isLoading = true,
-                isError = false,
-                errorMsg = ""
-            )
-        }
-        when (val data = userRepository.login(username, password)) {
-            is NetWorkResult.Error -> {
-                _userState.update {
-                    it.copy(
-                        isError = true,
-                        errorMsg = data.message,
-                        data = User.create()
-                    )
+    private suspend fun authorize(call: suspend () -> NetWorkResult<User>): NetWorkResult<User> {
+        val previous = state.value.data
+        state.value = CommonUIState(isLoading = true, data = previous)
+        return try {
+            val response = call()
+            when (response) {
+                is NetWorkResult.Error -> state.value = CommonUIState(
+                    data = previous, isError = true, errorMsg = response.message
+                )
+                is NetWorkResult.Success -> {
+                    state.value = CommonUIState(data = response.data)
                 }
             }
+            response
+        } finally {
+            if (state.value.isLoading) state.value = state.value.copy(isLoading = false)
+        }
+    }
 
-            is NetWorkResult.Success<User> -> {
-                updateUser(data.data)
-            }
-        }
-        _userState.update {
-            it.copy(
-                isLoading = false
-            )
-        }
+    // Native transitions are serialized in Rust. Extend that boundary through
+    // the Android keystore write and UI publication, even if a screen leaves.
+    private suspend fun <T> publish(block: suspend () -> T): T = accountLock.withLock {
+        withContext(NonCancellable + Dispatchers.IO) { block() }
+    }
+
+    suspend fun autoLogin(username: String, password: String): NetWorkResult<User> = publish {
+        authorize { userRepository.login(username, password) }
+    }
+
+    suspend fun reconnect(): String = publish { userRepository.reconnect() }
+
+    suspend fun clearUser(): Unit = publish {
+        state.value = CommonUIState(data = User.create())
+        val result = userRepository.logout()
+        if (result is NetWorkResult.Error) logError("退出登录", result.message)
     }
 
     override suspend fun init() {
-        log("用户信息开始初始化")
-        log("加载本地用户、cookie、登录信息")
-        _userState.update {
-            it.copy(
-                data = userStorage.get()
-            )
+        try {
+            publish<Unit> {
+                if ((state.value.data?.id ?: 0) > 0) return@publish
+                val stored = userStorage.get()
+                if (stored.id > 0 && stored.username.isNotEmpty() && stored.password.isNotEmpty()) {
+                    authorize { userRepository.restore(stored) }
+                }
+            }
+        } finally {
+            restoring.value = false
+            restored.complete(Unit)
         }
-        log("已加载本地用户、cookie、登录信息")
-        val userData = _userState.value.data
-        if (userData != null && userData.username.isNotEmpty() && userData.password.isNotEmpty()) {
-            val username = userData.username
-            val password = userData.password
-            log("检测到已保存了用户登录信息，开始执行一次用户登录")
-            autoLogin(username, password)
-        }
-        log("用户信息初始化结束")
     }
 
-    override fun getAppTaskInfo(): AppTaskInfo = appTaskInfo
+    override fun getAppTaskInfo() = AppTaskInfo("恢复会话", 1)
 }

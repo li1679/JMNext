@@ -2,7 +2,13 @@ package com.par9uet.jm.ui.feature.settings
 
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import com.par9uet.jm.core.designsystem.liquid.*
+import coil.ImageLoader
+import org.koin.compose.getKoin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,20 +16,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material3.BasicAlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,8 +34,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import com.par9uet.jm.data.repository.nativecore.MediaPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,40 +46,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.par9uet.jm.core.model.ComicChapter
-import com.par9uet.jm.domain.store.ComicGroupBackup
+import com.par9uet.jm.data.database.model.ComicGroupBackup
+import com.par9uet.jm.domain.store.RestoreSelection
 
 /** 缓存目录恢复：选择要重新下载的漫画。 */
-/**
- * 将备份中的章节信息转换回 ComicChapter，用于恢复下载任务。
- */
-internal fun ChapterBackup_to_ComicChapter(chapter: com.par9uet.jm.domain.store.ChapterBackup): ComicChapter {
-    return ComicChapter(
-        id = chapter.id,
-        name = chapter.name,
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ComicCacheRestoreDialog(
     groups: List<ComicGroupBackup>,
     imgHost: String,
-    onConfirm: (List<ComicGroupBackup>) -> Unit,
+    onConfirm: (RestoreSelection) -> Unit,
     onSkip: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    // 默认全部勾选
-    val selectedIds = remember { mutableStateOf(groups.map { it.id }.toSet()) }
+    var defaultChecked by remember(groups) { mutableStateOf(true) }
+    val changed = remember(groups) { mutableStateMapOf<Int, Unit>() }
+    val selectedCount = if (defaultChecked) groups.size - changed.size else changed.size
 
     BasicAlertDialog(onDismissRequest = onDismiss) {
-        Card(
-            modifier = Modifier.widthIn(max = 520.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            ),
-            shape = MaterialTheme.shapes.extraLarge
-        ) {
+        Column(Modifier.widthIn(max = 520.dp).liquidGlass(26.dp)) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -82,15 +72,10 @@ internal fun ComicCacheRestoreDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "恢复缓存目录",
+                    text = "重新下载",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "共 ${groups.size} 部漫画。勾选需要重新缓存的漫画，未勾选的不会恢复。恢复时会按编号重新创建缓存任务。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 // 全选/取消全选
@@ -100,54 +85,48 @@ internal fun ComicCacheRestoreDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "已选 ${selectedIds.value.size} / ${groups.size}",
+                        text = "已选 $selectedCount / ${groups.size}",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     TextButton(onClick = {
-                        val allIds = groups.map { it.id }.toSet()
-                        selectedIds.value = if (selectedIds.value.size == allIds.size) emptySet() else allIds
+                        defaultChecked = selectedCount != groups.size
+                        changed.clear()
                     }) {
-                        Text(if (selectedIds.value.size == groups.size) "取消全选" else "全选")
+                        Text(if (selectedCount == groups.size) "取消全选" else "全选")
                     }
                 }
 
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(360.dp),
+                        .weight(1f, fill = false).heightIn(max = 390.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(groups, key = { it.id }) { group ->
-                        val checked = group.id in selectedIds.value
+                    itemsIndexed(groups, key = { _, group -> group.id }) { index, group ->
+                        val checked = defaultChecked != (index in changed)
                         ComicRestoreRow(
                             group = group,
                             checked = checked,
                             imgHost = imgHost,
                             onToggle = {
-                                selectedIds.value = if (checked) {
-                                    selectedIds.value - group.id
-                                } else {
-                                    selectedIds.value + group.id
-                                }
+                                if (changed.remove(index) == null) changed[index] = Unit
                             }
                         )
                     }
                 }
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) { Text("取消") }
                     Spacer(modifier = Modifier.size(4.dp))
-                    TextButton(onClick = onSkip) { Text("跳过缓存恢复") }
+                    TextButton(onClick = onSkip) { Text("跳过下载") }
                     Spacer(modifier = Modifier.size(4.dp))
-                    TextButton(onClick = {
-                        val selected = groups.filter { it.id in selectedIds.value }
-                        onConfirm(selected)
-                    }) { Text("恢复", fontWeight = FontWeight.Bold) }
+                    TextButton(enabled = selectedCount > 0, onClick = {
+                        onConfirm(RestoreSelection(defaultChecked, changed.toMap().keys))
+                    }) { Text("下载所选", fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -162,7 +141,7 @@ internal fun ComicRestoreRow(
     onToggle: () -> Unit,
 ) {
     val coverUrl = if (imgHost.isNotBlank()) {
-        "${imgHost}/media/albums/${group.id}_3x4.jpg"
+        MediaPolicy.cover(group.id, imgHost)
     } else ""
     val containerColor = if (checked) MaterialTheme.colorScheme.primaryContainer
     else MaterialTheme.colorScheme.surfaceContainer
@@ -172,7 +151,7 @@ internal fun ComicRestoreRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggle),
+            .toggleable(checked, role = Role.Checkbox) { onToggle() },
         shape = RoundedCornerShape(16.dp),
         color = containerColor
     ) {
@@ -192,6 +171,7 @@ internal fun ComicRestoreRow(
                 if (coverUrl.isNotBlank()) {
                     AsyncImage(
                         model = coverUrl,
+                        imageLoader = getKoin().get<ImageLoader>(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

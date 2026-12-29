@@ -1,47 +1,37 @@
 package com.par9uet.jm.ui.feature.home
 
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.currentBackStackEntryAsState
 
-/** Tab 页顶栏，配色与字重需与二级页的 CommonScaffold 保持一致 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TabTopBar(title: String) {
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            scrolledContainerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        ),
-        title = {
-            Text(
-                text = title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleLarge
-            )
-        }
-    )
-}
-
+/** The home masthead collapses with its search bar; other tabs keep a stable title. */
 @Composable
 fun TopBarComponent() {
-    val tabNavController = LocalTabNavController.current
-    val backStackEntryState by tabNavController.currentBackStackEntryAsState()
-    when (backStackEntryState?.destination?.route) {
-        "home" -> TabTopBar("禁漫天堂")
-        "category" -> TabTopBar("分类")
-        "collect" -> TabTopBar("我的收藏")
-        "user" -> TabTopBar("个人中心")
+    val entry by LocalTabNavController.current.currentBackStackEntryAsState()
+    val title = when (entry?.destination?.route) {
+        "category" -> "分类"
+        "collect" -> "我的收藏"
+        "user" -> "个人中心"
+        else -> return
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title, style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }

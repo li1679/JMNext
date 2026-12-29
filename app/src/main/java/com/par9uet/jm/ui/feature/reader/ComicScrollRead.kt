@@ -1,190 +1,88 @@
 package com.par9uet.jm.ui.feature.reader
 
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import com.par9uet.jm.domain.image.ImageResultState
-import com.par9uet.jm.data.storage.LocalSettingManager
+import com.par9uet.jm.domain.image.ComicPicImageState
 import com.par9uet.jm.ui.component.ComicPicImage
-import com.par9uet.jm.ui.feature.reader.ComicReadViewModel
-import org.koin.compose.getKoin
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
-import org.koin.androidx.compose.koinViewModel
 
-@OptIn(FlowPreview::class, ExperimentalMaterial3Api::class)
 @Composable
-fun ComicScrollRead(
-    lazyListState: LazyListState,
-    targetIndex: Int,
-    zoomState: ReaderZoomState,
-    comicReadViewModel: ComicReadViewModel = koinViewModel(),
-    localSettingManager: LocalSettingManager = getKoin().get(),
-    onUpdateSliderValue: (value: Float) -> Unit
+internal fun ComicScrollRead(
+    pages: List<ComicPicImageState>,
+    model: ComicReadViewModel,
+    jump: Int?,
+    onJumpFinished: () -> Unit,
+    zoom: ReaderZoomState,
+    tapSides: Boolean,
+    recover: (Int) -> Unit,
 ) {
-    val coroutineScope = rememberCoroutineScope()
-    var currentIndexState by comicReadViewModel.currentIndexState
-    val comicPicState by comicReadViewModel.comicPicState.collectAsStateWithLifecycle()
-    val localSetting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
-    val list = comicPicState.data ?: listOf()
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val updateSlider by rememberUpdatedState(onUpdateSliderValue)
-
-    fun scrollToCurrentPage() {
-        if (list.isEmpty()) return
-        val target = currentIndexState.coerceIn(0, list.lastIndex)
-        currentIndexState = target
-        coroutineScope.launch {
-            lazyListState.scrollToItem(target)
-            updateSlider(target.toFloat())
+    val initial = remember(model) { model.currentIndexState.intValue }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initial)
+    val dragging by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragging) {
+        if (dragging) model.hideToolBar()
+    }
+    LaunchedEffect(jump) {
+        if (jump != null) {
+            listState.scrollToItem(jump.coerceIn(pages.indices))
+            onJumpFinished()
         }
     }
-
-    LaunchedEffect(targetIndex, list.size) {
-        if (list.isEmpty()) return@LaunchedEffect
-        val target = targetIndex.coerceIn(0, list.lastIndex)
-        if (lazyListState.firstVisibleItemIndex != target) {
-            lazyListState.scrollToItem(target)
-        }
-    }
-
-    LaunchedEffect(lazyListState) {
-        launch {
-            snapshotFlow { lazyListState.isScrollInProgress }
-                .filter { it }
-                .collect {
-                    comicReadViewModel.hideToolBar()
-                }
-        }
-        launch {
-            snapshotFlow {
-                lazyListState.layoutInfo.visibleItemsInfo
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { it.first().index to it.last().index }
+    // One viewport signal replaces the competing first-index and debounced
+    // visible-range requests. Pixel offsets do not dispatch another JNI call.
+    LaunchedEffect(listState, pages) {
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.takeIf { it.isNotEmpty() }?.let {
+                Triple(it.first().index, it.last().index, listState.isScrollInProgress)
             }
-                .filterNotNull()
-                .distinctUntilChanged()
-                .debounce(120)
-                .collect { (first, last) ->
-                    comicReadViewModel.decodeVisibleRange(first, last, context)
-                }
-        }
-        launch {
-            snapshotFlow { lazyListState.firstVisibleItemIndex }
-                .distinctUntilChanged()
-                .collect {
-                    if (currentIndexState != it) {
-                        updateSlider(it.toFloat())
-                        currentIndexState = it
-                        comicReadViewModel.decodeIndex(currentIndexState, context)
-                    }
-                }
+        }.filterNotNull().collect { (first, last, moving) ->
+            val current = if (!listState.canScrollForward && listState.canScrollBackward) last else first
+            model.currentIndexState.intValue = current
+            model.setViewport(first, last, moving, context)
         }
     }
-
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(localSetting.readTapMode) {
-                awaitPointerEventScope {
-                    while (true) {
-                        // 1. 在 Initial 阶段观察按下，不消耗事件，确保 Pager 能收到
-                        val down =
-                            awaitFirstDown(
-                                requireUnconsumed = true,
-                                pass = PointerEventPass.Final
-                            )
-                        // 2. 等待抬起
-                        val up = waitForUpOrCancellation(pass = PointerEventPass.Final)
-                        // 3. 判定逻辑：只有在没被消费（说明不是滑动）且距离很短时触发
-                        if (up != null && !up.isConsumed) {
-                            val distance = (up.position - down.position).getDistance()
-                            if (distance < 10.dp.toPx()) {
-                                val screenHeight = size.height
-                                val screenWidth = size.width
-                                val clickY = up.position.y
-                                val clickX = up.position.x
-
-                                when {
-                                    localSetting.readTapMode == "side" && clickX < screenWidth / 3 -> {
-                                        comicReadViewModel.prev(context)
-                                        scrollToCurrentPage()
-                                    }
-
-                                    localSetting.readTapMode == "side" && clickX > screenWidth * 2 / 3 -> {
-                                        comicReadViewModel.next(context)
-                                        scrollToCurrentPage()
-                                    }
-
-                                    localSetting.readTapMode != "side" && clickY < screenHeight / 3 -> {
-                                        comicReadViewModel.prev(context)
-                                        scrollToCurrentPage()
-                                    }
-
-                                    localSetting.readTapMode != "side" && clickY > screenHeight * 2 / 3 -> {
-                                        comicReadViewModel.next(context)
-                                        scrollToCurrentPage()
-                                    }
-
-                                    else -> {
-                                        comicReadViewModel.triggerToolBar()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        Modifier.fillMaxSize().clipToBounds().readerGestures(zoom, scroll = true) { point, size ->
+            val fraction = if (tapSides) point.x / size.width else point.y / size.height
+            val step = when {
+                fraction < 1f / 3f -> -1
+                fraction > 2f / 3f -> 1
+                else -> 0
             }
+            val target = model.currentIndexState.intValue + step
+            if (step == 0 || zoom.isZoomed || target !in pages.indices) {
+                model.triggerToolBar()
+            } else {
+                model.hideToolBar()
+                scope.launch { listState.scrollToItem(target) }
+            }
+        }
     ) {
-        LazyColumn(
-            state = lazyListState,
-            userScrollEnabled = true,
-            modifier = Modifier
-                .fillMaxSize()
-                .readerZoomable(zoomState, enableVerticalPan = false)
-        ) {
-            items(list, key = {
-                "${it.comicId}_${it.originSrc}"
-            }) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().readerZoom(zoom)) {
+            items(count = pages.size, key = { it }) { index ->
+                val page = pages[index]
                 ComicPicImage(
-                    comicPicImageState = it,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(
-                            when (val state = it.imageResultState) {
-                                is ImageResultState.Success -> {
-                                    state.decodeImageAspectRatio
-                                }
-
-                                else -> {
-                                    9f / 16
-                                }
-                            }
-                        )
+                    comicPicImageState = page,
+                    onRetry = recover,
+                    isOnScreen = { listState.layoutInfo.visibleItemsInfo.any { it.index == index } },
+                    modifier = Modifier.fillMaxWidth().aspectRatio(page.aspectRatio)
                 )
             }
         }

@@ -1,7 +1,6 @@
 package com.par9uet.jm.data.storage.di
 
 import com.par9uet.jm.core.common.AppInitTask
-import com.par9uet.jm.data.storage.CookieStorage
 import com.par9uet.jm.data.storage.HistorySearchStorage
 import com.par9uet.jm.data.storage.LocalSettingManager
 import com.par9uet.jm.data.storage.LocalSettingStorage
@@ -15,7 +14,6 @@ import org.koin.dsl.module
 val storageModule = module {
     single { SecureStorage(get()) }
     single { UserStorage(get()) }
-    single { CookieStorage(get()) }
     single { LocalSettingStorage(get()) }
     single { HistorySearchStorage(get()) }
     single { ReadHistoryStorage(get()) }

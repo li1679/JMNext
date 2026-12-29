@@ -9,7 +9,7 @@ import com.par9uet.jm.core.model.ComicSearchOrderFilter
 import com.par9uet.jm.core.model.HomeComicSwiperItem
 import com.par9uet.jm.core.model.WeekData
 import com.par9uet.jm.data.repository.ComicRepository
-import com.par9uet.jm.data.repository.ComicTagFilter
+import com.par9uet.jm.data.repository.nativecore.NativeCore
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.core.model.CommonUIState
 import com.par9uet.jm.ui.feature.search.SearchComicFilter
@@ -18,80 +18,51 @@ import com.par9uet.jm.ui.feature.home.WeekComicPagingSource
 import com.par9uet.jm.ui.feature.home.WeekFilter
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class ComicViewModel(
     private val comicRepository: ComicRepository,
-    private val tagFilter: ComicTagFilter,
 ) : ViewModel() {
     data class HomeComicUIState(
         val isLoading: Boolean = true,
         val isError: Boolean = false,
         val list: List<HomeComicSwiperItem> = listOf(),
-        val errorMsg: String? = null
+        val errorMsg: String? = null,
+        val sourceVersion: Long = 0,
     )
 
-    private val _homeComicState = MutableStateFlow(HomeComicUIState())
-    val homeComicState = _homeComicState.asStateFlow()
-
-    /** 已成功加载过首页数据后避免重复请求 */
-    private var homeLoaded = false
-    private var homeJob: Job? = null
-
-    /**
-     * 按需加载。首页是 Tab 页，导航返回时 NavHost 会重建 composable 并重跑 LaunchedEffect，
-     * 在那里直接请求会让每次退回首页都整页重刷。仅在未加载成功或数据源变更时发请求，
-     * 主动刷新走 [refreshHomeComic]。
-     */
-    fun ensureHomeComic() {
-        if (homeLoaded || homeJob?.isActive == true) return
-        loadHomeComic()
+    private val home = HomeFeed(comicRepository, viewModelScope)
+    val homeComicState = home.state
+    fun ensureHomeComic(sourceVersion: Long = 0) {
+        home.changeSource(sourceVersion)
+        home.start()
     }
+    fun refreshHomeComic() = home.refresh()
+    fun selectHomeSection(id: String) = home.select(id)
+    fun pauseHomeComic(sourceVersion: Long) = home.pause(sourceVersion)
 
-    /** 下拉刷新：无条件重新请求 */
-    fun refreshHomeComic() {
-        loadHomeComic()
-    }
+    private val suggestions = MutableStateFlow<List<String>>(emptyList())
+    val hotTags = suggestions.asStateFlow()
+    private var hotJob: Job? = null
+    private var hotSource = -1L
 
-    private fun loadHomeComic() {
-        if (homeJob?.isActive == true) return
-        homeJob = viewModelScope.launch {
-            _homeComicState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            try {
-                when (val data = comicRepository.getHomeSwiperComicList()) {
-                    is NetWorkResult.Error -> {
-                        _homeComicState.update {
-                            it.copy(isError = true, errorMsg = data.message)
-                        }
-                    }
-
-                    is NetWorkResult.Success<List<HomeComicSwiperItem>> -> {
-                        homeLoaded = true
-                        _homeComicState.update {
-                            val previous = it.list.associateBy { item -> item.id }
-                            it.copy(list = data.data.map { fresh ->
-                                if (fresh.errorMessage != null) fresh.copy(list = previous[fresh.id]?.list.orEmpty()) else fresh
-                            })
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _homeComicState.update { it.copy(isError = true, errorMsg = e.message ?: "首页加载失败") }
-            } finally {
-                _homeComicState.update { it.copy(isLoading = false) }
+    fun ensureHotTags() {
+        val source = NativeCore.sourceRevision.value
+        if (source == hotSource && hotJob?.isActive == true) return
+        if (source != hotSource) suggestions.value = emptyList()
+        hotSource = source
+        hotJob?.cancel()
+        hotJob = viewModelScope.launch {
+            val result = comicRepository.hotTags()
+            if (source != NativeCore.sourceRevision.value) return@launch
+            when (result) {
+                is NetWorkResult.Success -> suggestions.value = result.data
+                is NetWorkResult.Error -> com.par9uet.jm.core.common.logError("热门标签", result.message)
             }
         }
     }
@@ -102,22 +73,21 @@ class ComicViewModel(
     val searchComicIdState = _searchComicIdState.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val searchComicPager = _searchComicFilterState.flatMapLatest { filter ->
+    val searchComicPager = combine(_searchComicFilterState, NativeCore.sourceRevision) { filter, _ ->
+        filter
+    }.flatMapLatest { filter ->
         Pager(
             config = PagingConfig(
-                pageSize = 20,
-                prefetchDistance = 6,
-                initialLoadSize = 20
+                pageSize = 80,
+                prefetchDistance = 8,
+                initialLoadSize = 80
             ),
             pagingSourceFactory = {
                 SearchComicPagingSource(
                     comicRepository,
                     filter,
-                    tagFilter,
                 ) { id ->
-                    _searchComicIdState.update {
-                        id
-                    }
+                    if (_searchComicFilterState.value == filter) _searchComicIdState.value = id
                 }
             }
         ).flow
@@ -168,41 +138,36 @@ class ComicViewModel(
 
     private val _weekDataState = MutableStateFlow(CommonUIState<WeekData>())
     val weekDataState = _weekDataState.asStateFlow()
-    fun getWeekData() {
-        viewModelScope.launch {
-            _weekDataState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = comicRepository.getWeekData()) {
-                is NetWorkResult.Error -> {
-                    _weekDataState.update {
-                        it.copy(isError = true, errorMsg = data.message)
-                    }
-                }
+    private var weekSource = -1L
+    private var weekJob: Job? = null
 
-                is NetWorkResult.Success<WeekData> -> {
-                    val d = data.data
-                    _weekDataState.update {
-                        it.copy(data = d)
-                    }
-                    if (d.categoryList.isNotEmpty()) {
-                        _weekFilterState.update {
-                            it.copy(categoryId = d.categoryList[0].first)
-                        }
-                    }
-                    if (d.typeList.isNotEmpty()) {
-                        _weekFilterState.update {
-                            it.copy(typeId = d.typeList[0].first)
-                        }
-                    }
-                }
+    fun getWeekData(force: Boolean = false) {
+        val source = NativeCore.sourceRevision.value
+        if (weekSource == source && weekJob?.isActive == true) return
+        if (weekSource != source) _weekDataState.value = CommonUIState()
+        weekSource = source
+        weekJob?.cancel()
+        weekJob = viewModelScope.launch {
+            var selected = _weekFilterState.value
+            _weekDataState.update { it.copy(isLoading = true, isError = false, errorMsg = null) }
+            var result = comicRepository.getWeekData(selected.categoryId, selected.typeId, force)
+            // A slow refresh must not undo a newer user choice. Reconcile the
+            // latest selection against Rust's just-refreshed local directory.
+            while (result is NetWorkResult.Success && selected != _weekFilterState.value &&
+                source == NativeCore.sourceRevision.value) {
+                selected = _weekFilterState.value
+                result = comicRepository.getWeekData(selected.categoryId, selected.typeId, false)
             }
-            _weekDataState.update {
-                it.copy(isLoading = false)
+            if (source != NativeCore.sourceRevision.value) return@launch
+            when (val latest = result) {
+                is NetWorkResult.Error -> _weekDataState.update {
+                    it.copy(isLoading = false, isError = true, errorMsg = latest.message)
+                }
+                is NetWorkResult.Success -> {
+                    val data = latest.data
+                    _weekDataState.value = CommonUIState(data = data)
+                    _weekFilterState.value = WeekFilter(data.selectedIssue, data.selectedType)
+                }
             }
         }
     }
@@ -211,7 +176,9 @@ class ComicViewModel(
     val weekFilterState = _weekFilterState.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val weekComicPager = _weekFilterState.flatMapLatest { filter ->
+    val weekComicPager = combine(_weekFilterState, NativeCore.sourceRevision) { filter, _ ->
+        filter
+    }.flatMapLatest { filter ->
         Pager(
             config = PagingConfig(
                 pageSize = 20,

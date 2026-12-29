@@ -27,11 +27,6 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        // Mirrors may publish JMComic metadata before the matching JARs arrive.
-        exclusiveContent {
-            forRepository { mavenCentral() }
-            filter { includeGroup("io.github.jukomu") }
-        }
         maven("https://maven.aliyun.com/repository/public") {
             content { excludeGroup("com.google.devtools.ksp") }
         }
@@ -55,13 +50,11 @@ dependencyResolutionManagement {
 rootProject.name = "jmnext"
 
 // 分层模块：依赖方向自上而下单向流动，由 Gradle 在编译期强制。
-//   app → designsystem / domain / data:repository → data:{network,database,storage} → core:{model,common}
+//   app → designsystem / domain / data:repository → data:storage → core:{model,common}
 include(":app")
 include(":core:common")
 include(":core:model")
 include(":core:designsystem")
-include(":data:network")
-include(":data:database")
 include(":data:storage")
 include(":data:repository")
 include(":domain")

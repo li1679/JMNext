@@ -1,7 +1,9 @@
 package com.par9uet.jm.ui.feature.download
 
+import com.par9uet.jm.data.database.model.DownloadComicGroup
+
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,285 +11,174 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.HourglassEmpty
-import androidx.compose.material.icons.rounded.PauseCircleOutline
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ProgressIndicatorDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.ImageLoader
 import coil.compose.AsyncImage
-import com.par9uet.jm.ui.feature.download.DownloadComicGroup
-import com.par9uet.jm.core.designsystem.util.shimmer
+import com.par9uet.jm.core.designsystem.liquid.cardStack
+import com.par9uet.jm.core.designsystem.liquid.jellyPress
+import com.par9uet.jm.core.designsystem.liquid.lightSweep
 import org.koin.compose.getKoin
 import java.io.File
 
 @Composable
-private fun GroupCoverImage(
-    coverPath: String,
-    title: String,
-    modifier: Modifier = Modifier,
-    imageLoader: ImageLoader = getKoin().get()
+private fun GroupCover(
+    item: DownloadComicGroup,
+    modifier: Modifier,
+    loader: ImageLoader = getKoin().get()
 ) {
-    if (coverPath.isNotBlank()) {
-        AsyncImage(
-            model = File(coverPath),
-            imageLoader = imageLoader,
-            contentDescription = "$title 的封面",
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
-    } else {
-        Box(modifier = modifier.shimmer())
+    Box(
+        modifier
+            .then(if (item.chapterCount > 1) Modifier.cardStack() else Modifier)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center
+    ) {
+        if (item.coverPath.isBlank()) {
+            Icon(
+                Icons.AutoMirrored.Rounded.MenuBook, null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)
+            )
+        } else {
+            AsyncImage(
+                model = remember(item.coverPath) { File(item.coverPath) },
+                imageLoader = loader,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DownloadCoverGridItem(
-    modifier: Modifier = Modifier,
     group: DownloadComicGroup,
     editing: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    Card(
-        modifier = modifier.combinedClickable(
-            onClick = onClick,
-            onLongClick = onLongClick
-        ),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .semantics { if (editing) this.selected = selected }
+            .jellyPress()
+            .combinedClickable(
+                role = Role.Button, onClick = onClick,
+                onLongClickLabel = "批量管理", onLongClick = onLongClick
+            ),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box {
-            Column(
-                modifier = Modifier.padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GroupCoverImage(
-                    coverPath = group.coverPath,
-                    title = group.name,
-                    modifier = Modifier
-                        .aspectRatio(3f / 4f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                )
-                Text(
-                    text = group.name,
-                    overflow = TextOverflow.Ellipsis,
-                    maxLines = 2,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Text(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        text = "已缓存 ${group.chapterCount} 章",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                }
-            }
+        Box(Modifier.fillMaxWidth()) {
+            GroupCover(group, Modifier.fillMaxWidth().aspectRatio(0.75f))
             if (editing) {
                 Checkbox(
-                    checked = selected,
-                    onCheckedChange = null,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp)
+                    checked = selected, onCheckedChange = null,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(5.dp)
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(6.dp)).padding(2.dp)
                 )
             }
         }
+        Text(
+            group.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = group.chapterCount.toString() + " 章",
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DownloadRowItem(
-    modifier: Modifier = Modifier,
     group: DownloadComicGroup,
     editing: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onToggle: () -> Unit,
     onCancel: () -> Unit
 ) {
-    Card(
-        modifier = modifier.combinedClickable(
-            onClick = onClick,
-            onLongClick = onLongClick
-        ),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (editing) {
-                Checkbox(checked = selected, onCheckedChange = null)
-            }
-            GroupCoverImage(
-                coverPath = group.coverPath,
-                title = group.name,
-                modifier = Modifier
-                    .width(64.dp)
-                    .aspectRatio(3f / 4f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = group.name,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = if (group.chapterCount > 1) {
-                        "共 ${group.chapterCount} 章"
-                    } else {
-                        group.authorList.joinToString(",").ifBlank { "暂无作者" }
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            DownloadStateBlock(
-                modifier = Modifier
-                    .width(92.dp)
-                    .fillMaxHeight(),
-                group = group
-            )
-            IconButton(onClick = onCancel) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "删除缓存任务",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+    val status = when (group.status) {
+        "paused" -> "已暂停"
+        "error" -> "下载失败"
+        "pending" -> "排队中"
+        else -> "下载中"
     }
-}
-
-@Composable
-private fun DownloadStateBlock(
-    modifier: Modifier,
-    group: DownloadComicGroup
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
+    val progress = group.progress.coerceIn(0f, 1f)
+    val animated = animateFloatAsState(progress, tween(340), label = "transfer")
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .semantics { if (editing) this.selected = selected }
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (editing && selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "批量管理")
+            .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        when (group.status) {
-            "downloading" -> {
-                val animatedProgress by animateFloatAsState(
-                    targetValue = group.progress.coerceIn(0f, 1f),
-                    animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
-                    label = "downloadProgressAnimation"
-                )
-                CircularProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier.size(30.dp)
-                )
-                Text(
-                    text = "${(animatedProgress * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-
-            "error" -> {
-                Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
-                )
-                Text(
-                    text = "出错",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-
-            "paused" -> {
-                Icon(
-                    imageVector = Icons.Rounded.PauseCircleOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "已暂停",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            else -> {
-                Icon(
-                    imageVector = Icons.Rounded.HourglassEmpty,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "等待中",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        if (group.status == "downloading") {
-            LinearProgressIndicator(
-                progress = { group.progress.coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth()
+        GroupCover(
+            group, Modifier.width(54.dp).aspectRatio(0.75f)
+                .lightSweep(group.status == "downloading", 12.dp)
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(
+                group.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold
             )
+            Text(
+                "$status · " + group.chapterCount + " 章 · " + (progress * 100).toInt() + "%",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = if (group.status == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            LinearProgressIndicator(progress = { animated.value }, modifier = Modifier.fillMaxWidth())
+        }
+        if (editing) {
+            Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
+        } else {
+            Row {
+                IconButton(onClick = onToggle, modifier = Modifier.jellyPress()) {
+                    when (group.status) {
+                        "paused" -> Icon(Icons.Rounded.PlayArrow, "继续下载")
+                        "error" -> Icon(Icons.Rounded.Refresh, "重试下载")
+                        else -> Icon(Icons.Rounded.Pause, "暂停下载")
+                    }
+                }
+                IconButton(onClick = onCancel, modifier = Modifier.jellyPress()) {
+                    Icon(Icons.Rounded.Close, "删除下载任务", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }

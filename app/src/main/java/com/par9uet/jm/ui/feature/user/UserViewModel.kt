@@ -6,12 +6,20 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.par9uet.jm.core.model.CollectComicOrderFilter
+import com.par9uet.jm.core.model.FavoriteFilter
+import com.par9uet.jm.data.repository.nativecore.NativeCore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import com.par9uet.jm.core.model.Comic
 import com.par9uet.jm.core.model.SignInData
 import com.par9uet.jm.core.model.TagFilterLogic
 import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.repository.UserRepository
-import com.par9uet.jm.core.model.User
 import com.par9uet.jm.data.network.model.NetWorkResult
 import com.par9uet.jm.domain.store.DownloadManager
 import com.par9uet.jm.core.common.ToastManager
@@ -20,8 +28,7 @@ import com.par9uet.jm.core.model.CommonUIState
 import com.par9uet.jm.ui.feature.user.CollectComicPagingSource
 import com.par9uet.jm.ui.feature.user.HistoryComicPagingSource
 import com.par9uet.jm.ui.feature.user.HistoryCommentPagingSource
-import com.par9uet.jm.core.common.log
-import com.par9uet.jm.core.common.logError
+import com.par9uet.jm.core.model.LibraryAction
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,53 +81,33 @@ class UserViewModel(
         .map { it.data?.id ?: 0 }
         .distinctUntilChanged()
 
-    private val _loginState = MutableStateFlow(CommonUIState(data = null))
+    private val _loginState = MutableStateFlow(CommonUIState<Unit>())
     val loginState = _loginState.asStateFlow()
     fun login(username: String, password: String) {
+        if (_loginState.value.isLoading) return
+        _loginState.value = CommonUIState(isLoading = true)
         viewModelScope.launch {
-            _loginState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = userRepository.login(username, password)) {
-                is NetWorkResult.Error -> {
-                    _loginState.update {
-                        it.copy(
-                            isError = true,
-                            errorMsg = data.message
-                        )
-                    }
-                }
-
-                is NetWorkResult.Success<User> -> {
-                    userManager.updateUser(data.data)
-                }
-            }
-            _loginState.update {
-                it.copy(
-                    isLoading = false
-                )
+            _loginState.value = when (val result = userManager.autoLogin(username, password)) {
+                is NetWorkResult.Error -> CommonUIState(isError = true, errorMsg = result.message)
+                is NetWorkResult.Success -> CommonUIState(data = Unit)
             }
         }
     }
 
     fun logout() {
-        viewModelScope.launch {
-            userManager.clearUser()
-            // 会话级状态必须一并清掉：留着的话，换账号进来会看到上一个账号的
-            // 筛选条件、收藏夹选择和标签统计，编辑态里甚至还选中着旧账号的条目
-            _collectComicFilter.value = CollectComicLocalFilter()
-            _selectedFolderId.value = 0
-            _folderList.value = emptyMap()
-            _collectTagCounts.value = emptyMap()
-            _collectAuthorCounts.value = emptyMap()
-            _collectEditState.value = CollectEditState()
-            _historyEditState.value = HistoryEditState()
-            collectMetaLoaded = false
-        }
+        viewModelScope.launch { userManager.clearUser() }
+    }
+
+    private fun resetLibrary() {
+        batchJob?.cancel()
+        _collectComicFilter.value = CollectComicLocalFilter()
+        _selectedFolderId.value = 0
+        _folderList.value = emptyMap()
+        _collectTagCounts.value = emptyMap()
+        _collectAuthorCounts.value = emptyMap()
+        _collectEditState.value = CollectEditState()
+        _historyEditState.value = HistoryEditState()
+        _collectOrder.value = CollectComicOrderFilter.COLLECT_TIME
     }
 
     private val _collectComicFilter = MutableStateFlow(CollectComicLocalFilter())
@@ -136,26 +123,34 @@ class UserViewModel(
     private val _collectEditState = MutableStateFlow(CollectEditState())
     val collectEditState = _collectEditState.asStateFlow()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
+    private val _collectOrder = MutableStateFlow(CollectComicOrderFilter.COLLECT_TIME)
+    val collectOrder = _collectOrder.asStateFlow()
+    private val refreshId = MutableStateFlow(0L)
+    private val statsLoading = MutableStateFlow(false)
+    val collectStatsLoading = statsLoading.asStateFlow()
+    private var statsJob: Job? = null
+    private val uid: Int get() = userManager.userState.value.data?.id ?: 0
+
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     val collectComicPager = combine(
-        _collectComicFilter,
+        _collectComicFilter.debounce { if (it.searchText.isBlank()) 0L else 160L },
         _selectedFolderId,
-        currentUserId
-    ) { filter, folderId, _ ->
-        CollectPagerKey(CollectComicOrderFilter.COLLECT_TIME, filter, folderId)
+        currentUserId,
+        _collectOrder,
+        refreshId
+    ) { filter, folderId, _, order, _ ->
+        CollectPagerKey(order, filter, folderId)
     }.flatMapLatest { key ->
+        val account = uid
+        val filter = key.filter
         Pager(
             config = PagingConfig(pageSize = 20, prefetchDistance = 6, initialLoadSize = 20),
             pagingSourceFactory = {
-                CollectComicPagingSource(
-                    userRepository,
-                    key.order,
-                    key.filter.searchText,
-                    key.filter.selectedTags,
-                    key.filter.selectedAuthors,
-                    key.folderId,
-                    key.filter.tagLogic,
-                )
+                CollectComicPagingSource(userRepository, key.order, key.folderId,
+                    FavoriteFilter(filter.searchText, filter.selectedTags, filter.selectedAuthors, filter.tagLogic)
+                ) { folders ->
+                    if (account == uid) _folderList.value = folders
+                }
             }
         ).flow
     }.cachedIn(viewModelScope)
@@ -164,21 +159,32 @@ class UserViewModel(
         _collectComicFilter.update { it.copy(searchText = value) }
     }
 
-    fun updateCollectSelectedTags(tags: Set<String>) {
-        _collectComicFilter.update { it.copy(selectedTags = tags) }
-    }
-
-    fun updateCollectTagLogic(logic: TagFilterLogic) {
-        _collectComicFilter.update { it.copy(tagLogic = logic) }
-    }
-
-    fun updateCollectSelectedAuthors(authors: Set<String>) {
-        _collectComicFilter.update { it.copy(selectedAuthors = authors) }
-    }
-
     fun changeFolder(folderId: Int) {
         _selectedFolderId.update { folderId }
-        refreshCollectTagCounts()
+        clearCollectSelection()
+    }
+
+    fun changeOrder(order: CollectComicOrderFilter) {
+        _collectOrder.value = order
+        clearCollectSelection()
+    }
+
+    fun applyCollectionFilter(value: CollectComicLocalFilter) {
+        _collectComicFilter.value = value
+        clearCollectSelection()
+    }
+
+    fun refreshCollection() {
+        viewModelScope.launch {
+            try {
+                userRepository.invalidateFavorites()
+                refreshId.update { it + 1 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toastManager.showAsync(e.message ?: "刷新失败")
+            }
+        }
     }
 
     fun enterCollectEdit(comicId: Int) {
@@ -202,26 +208,39 @@ class UserViewModel(
         _collectEditState.update { CollectEditState() }
     }
 
-    fun deleteCollectedComics(comics: List<Comic>) {
-        if (comics.isEmpty()) return
-        viewModelScope.launch {
-            var success = 0
-            var fail = 0
-            comics.forEach { comic ->
-                when (comicRepository.unCollectComic(comic.id)) {
-                    is NetWorkResult.Error -> fail++
-                    is NetWorkResult.Success -> success++
+    private var batchJob: Job? = null
+
+    private fun changeLibrary(action: LibraryAction, comics: List<Comic>, folder: Int? = null) {
+        val owner = uid
+        if (owner <= 0 || comics.isEmpty() || batchJob?.isActive == true) return
+        batchJob = viewModelScope.launch {
+            val response = userRepository.changeLibrary(owner, action, comics.map { it.id }, folder)
+            if (owner != uid) return@launch
+            when (response) {
+                is NetWorkResult.Error -> toastManager.showAsync(response.message)
+                is NetWorkResult.Success -> {
+                    val receipt = response.data
+                    val done = receipt.done.size
+                    val failed = receipt.failed.toSet()
+                    val message = when {
+                        failed.isNotEmpty() -> "成功 $done，失败 ${failed.size}：" + receipt.error.orEmpty()
+                        action == LibraryAction.DELETE_HISTORY -> "已删除 $done 条历史记录"
+                        action == LibraryAction.MOVE -> "已移动 $done 部漫画"
+                        else -> "已取消收藏 $done 部漫画"
+                    }
+                    toastManager.showAsync(message)
+                    if (action == LibraryAction.DELETE_HISTORY) {
+                        if (done > 0) _historyRefreshVersion.update { it + 1 }
+                        _historyEditState.value = HistoryEditState(failed.isNotEmpty(), failed)
+                    } else {
+                        _collectEditState.value = CollectEditState(failed.isNotEmpty(), failed)
+                    }
                 }
             }
-            toastManager.showAsync(
-                if (fail == 0) "已取消收藏 $success 部漫画"
-                else "成功 $success 部，失败 $fail 部"
-            )
-            clearCollectSelection()
-            // 收藏内容变了，筛选统计要跟着更新（原先靠离开页面再回来时的重刷来兜底）
-            if (success > 0) refreshCollectTagCounts()
         }
     }
+
+    fun deleteCollectedComics(comics: List<Comic>) = changeLibrary(LibraryAction.UNFAVORITE, comics)
 
     fun cacheCollectedComics(comics: List<Comic>) {
         if (comics.isEmpty()) return
@@ -230,36 +249,18 @@ class UserViewModel(
     }
 
     fun moveCollectedToFolder(comics: List<Comic>, folderId: String) {
-        if (comics.isEmpty()) return
-        viewModelScope.launch {
-            var success = 0
-            var fail = 0
-            comics.forEach { comic ->
-                when (comicRepository.moveComicToFolder(comic.id, folderId)) {
-                    is NetWorkResult.Error -> fail++
-                    is NetWorkResult.Success -> success++
-                }
-            }
-            toastManager.showAsync(
-                if (fail == 0) "已移动 $success 部漫画"
-                else "成功 $success 部，失败 $fail 部"
-            )
-            clearCollectSelection()
-            if (success > 0) refreshCollectTagCounts()
-        }
+        val target = folderId.toIntOrNull() ?: return toastManager.showAsync("收藏夹编号无效")
+        changeLibrary(LibraryAction.MOVE, comics, target)
     }
 
-    fun refreshFolderList() {
+    fun ensureCollectMeta(force: Boolean = false) {
+        if ((!force && _folderList.value.isNotEmpty()) || uid <= 0) return
+        // The native index coalesces this call and the pager's first request.
+        val owner = uid
         viewModelScope.launch {
-            val order = CollectComicOrderFilter.COLLECT_TIME
-            when (val data = userRepository.getCollectComicList(1, order, 0)) {
-                is NetWorkResult.Error -> {
-                    // 文件夹列表为可选功能，错误时忽略
-                }
-
-                is NetWorkResult.Success -> {
-                    _folderList.value = data.data.folderList ?: emptyMap()
-                }
+            val data = userRepository.getCollectComicList(1, _collectOrder.value, _selectedFolderId.value)
+            if (owner == uid && data is NetWorkResult.Success) {
+                _folderList.value = data.data.folderList.orEmpty()
             }
         }
     }
@@ -269,8 +270,8 @@ class UserViewModel(
             when (val data = comicRepository.createFavoriteFolder(name)) {
                 is NetWorkResult.Error -> toastManager.showAsync(data.message)
                 is NetWorkResult.Success -> {
-                    refreshFolderList()
-                    toastManager.showAsync("创建成功")
+                    ensureCollectMeta(force = true)
+                    toastManager.showAsync("收藏夹已创建，正在同步")
                 }
             }
         }
@@ -281,9 +282,9 @@ class UserViewModel(
             when (val data = comicRepository.deleteFavoriteFolder(folderId)) {
                 is NetWorkResult.Error -> toastManager.showAsync(data.message)
                 is NetWorkResult.Success -> {
-                    _selectedFolderId.update { 0 }
-                    refreshFolderList()
-                    toastManager.showAsync("删除成功")
+                    _folderList.update { it - folderId }
+                    if (_selectedFolderId.value.toString() == folderId) changeFolder(0)
+                    toastManager.showAsync("删除已提交，正在同步")
                 }
             }
         }
@@ -294,64 +295,34 @@ class UserViewModel(
             when (val data = comicRepository.renameFavoriteFolder(folderId, newName)) {
                 is NetWorkResult.Error -> toastManager.showAsync(data.message)
                 is NetWorkResult.Success -> {
-                    refreshFolderList()
-                    toastManager.showAsync("重命名成功")
+                    _folderList.update { it + (folderId to newName) }
+                    toastManager.showAsync("名称已提交，正在同步")
                 }
             }
         }
     }
 
     fun refreshCollectTagCounts() {
-        viewModelScope.launch {
-            val order = CollectComicOrderFilter.COLLECT_TIME
-            val folderId = _selectedFolderId.value
-            val tagCounts = mutableMapOf<String, Int>()
-            val authorCounts = mutableMapOf<String, Int>()
-            var page = 1
-            var loaded = 0
-            var total = Int.MAX_VALUE
-            while (loaded < total && page <= 100) {
-                when (val data = userRepository.getCollectComicList(page, order, folderId)) {
-                    is NetWorkResult.Error -> {
-                        toastManager.showAsync(data.message)
-                        return@launch
-                    }
-
+        statsJob?.cancel()
+        val owner = uid
+        val folder = _selectedFolderId.value
+        statsLoading.value = true
+        _collectTagCounts.value = emptyMap()
+        _collectAuthorCounts.value = emptyMap()
+        statsJob = viewModelScope.launch {
+            val stats = userRepository.favoriteStats(folder, _collectOrder.value)
+            if (owner == uid && folder == _selectedFolderId.value) {
+                when (stats) {
+                    is NetWorkResult.Error -> toastManager.showAsync(stats.message)
                     is NetWorkResult.Success -> {
-                        val comics = data.data.list
-                        comics.flatMap { it.tagList }.forEach { tag ->
-                            tagCounts[tag] = (tagCounts[tag] ?: 0) + 1
-                        }
-                        comics.flatMap { it.authorList }.forEach { author ->
-                            authorCounts[author] = (authorCounts[author] ?: 0) + 1
-                        }
-                        total = data.data.total
-                        loaded += data.data.list.size
-                        if (data.data.list.isEmpty()) break
-                        page += 1
+                        _collectTagCounts.value = stats.data.tags
+                        _collectAuthorCounts.value = stats.data.authors
+                        _folderList.value = stats.data.folders
                     }
                 }
             }
-            _collectTagCounts.value = tagCounts.toSortedMap()
-            _collectAuthorCounts.value = authorCounts.toSortedMap()
-            collectMetaLoaded = true
+            statsLoading.value = false
         }
-    }
-
-    /** 收藏页的筛选统计是否已经算过 */
-    private var collectMetaLoaded = false
-
-    /**
-     * 收藏页进入时的按需加载。
-     *
-     * [refreshCollectTagCounts] 为了统计标签分布会把收藏最多翻 100 页拉一遍，
-     * 每次进入页面都跑一次代价过高。排序、收藏夹切换以及收藏内容变更都会各自
-     * 触发重算，所以这里只负责首次加载。
-     */
-    fun ensureCollectMeta() {
-        if (collectMetaLoaded) return
-        refreshCollectTagCounts()
-        refreshFolderList()
     }
 
     private val _historyRefreshVersion = MutableStateFlow(0)
@@ -396,40 +367,7 @@ class UserViewModel(
         _historyEditState.update { HistoryEditState() }
     }
 
-    fun deleteHistoryComics(comics: List<Comic>) {
-        if (comics.isEmpty()) return
-        log("UserViewModel", "deleteHistoryComics: 开始删除 ${comics.size} 条历史记录, ids=${comics.map { it.id }}")
-        viewModelScope.launch {
-            var success = 0
-            var fail = 0
-            val errors = mutableListOf<String>()
-            comics.forEach { comic ->
-                log("UserViewModel", "deleteHistoryComics: 正在删除 comic.id=${comic.id}")
-                when (val result = userRepository.deleteHistoryComic(comic.id)) {
-                    is NetWorkResult.Error -> {
-                        logError(
-                            "UserViewModel",
-                            "deleteHistoryComics: 删除 comic.id=${comic.id} 失败: ${result.message}"
-                        )
-                        errors += result.message
-                        fail++
-                    }
-                    is NetWorkResult.Success -> success++
-                }
-            }
-            log("UserViewModel", "deleteHistoryComics: 完成, 成功=$success, 失败=$fail")
-            val message = when {
-                fail == 0 -> "已删除 $success 条历史记录"
-                success == 0 -> errors.firstOrNull() ?: "删除失败"
-                else -> "成功 $success 条，失败 $fail 条：${errors.firstOrNull().orEmpty()}"
-            }
-            toastManager.showAsync(message)
-            if (success > 0) {
-                _historyRefreshVersion.update { it + 1 }
-            }
-            clearHistorySelection()
-        }
-    }
+    fun deleteHistoryComics(comics: List<Comic>) = changeLibrary(LibraryAction.DELETE_HISTORY, comics)
 
     fun cacheHistoryComics(comics: List<Comic>) {
         if (comics.isEmpty()) return
@@ -440,92 +378,94 @@ class UserViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val historyCommentPager = currentUserId.flatMapLatest { userId ->
         Pager(
-            config = PagingConfig(pageSize = 20, prefetchDistance = 6, initialLoadSize = 20),
+            config = PagingConfig(pageSize = 10, prefetchDistance = 4, initialLoadSize = 10),
             pagingSourceFactory = {
                 HistoryCommentPagingSource(userRepository, userId)
             }
         ).flow
     }.cachedIn(viewModelScope)
 
-    private val _signInDataState = MutableStateFlow(
-        CommonUIState<SignInData>(
-            isLoading = true
-        )
-    )
+    private val _signInDataState = MutableStateFlow(CommonUIState<SignInData>())
     val signDataState = _signInDataState.asStateFlow()
-    fun getSignInData() {
-        viewModelScope.launch {
-            _signInDataState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = userRepository.getSignData(userManager.userState.value.data?.id ?: 0)) {
-                is NetWorkResult.Error -> {
-                    _signInDataState.update {
-                        it.copy(
-                            isError = true,
-                            errorMsg = data.message
-                        )
-                    }
-                }
+    private val _signInState = MutableStateFlow(CommonUIState<String>())
+    val signInState = _signInState.asStateFlow()
+    private var calendarJob: Job? = null
+    private var submitJob: Job? = null
+    private var boundOwner = 0
 
-                is NetWorkResult.Success<SignInData> -> {
-                    _signInDataState.update {
-                        it.copy(
-                            data = data.data
-                        )
-                    }
-                }
-            }
-            _signInDataState.update {
-                it.copy(
-                    isLoading = false
-                )
+    @OptIn(FlowPreview::class)
+    private fun watchLibraryChanges() {
+        viewModelScope.launch {
+            NativeCore.libraryRevision.drop(1).debounce(250L).collect {
+                if (uid > 0) refreshId.update { it + 1 }
             }
         }
     }
 
-    private val _signInState = MutableStateFlow(CommonUIState<String>())
-    val signInState = _signInState.asStateFlow()
-    fun signIn() {
-        viewModelScope.launch {
-            _signInState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = userRepository.signIn(
-                userManager.userState.value.data?.id ?: 0,
-                _signInDataState.value.data?.dailyId ?: 0
-            )) {
-                is NetWorkResult.Error -> {
-                    _signInState.update {
-                        it.copy(
-                            isError = true,
-                            errorMsg = data.message
-                        )
-                    }
-                }
+    init {
+        watchLibraryChanges()
+        viewModelScope.launch { currentUserId.collect { bindOwner(it) } }
+    }
 
-                is NetWorkResult.Success<Unit> -> {
-                    toastManager.showAsync("签到成功")
-                    getSignInData()
-                    _signInState.update {
-                        it.copy(
-                            data = "签到成功"
-                        )
-                    }
-                }
-            }
-            _signInState.update {
-                it.copy(
-                    isLoading = false
+    private fun bindOwner(owner: Int) {
+        if (owner != uid || owner == boundOwner) return
+        boundOwner = owner
+        resetLibrary()
+        if (owner == 0) _loginState.value = CommonUIState()
+        statsJob?.cancel()
+        statsLoading.value = false
+        calendarJob?.cancel()
+        submitJob?.cancel()
+        _signInDataState.value = CommonUIState()
+        _signInState.value = CommonUIState()
+    }
+
+    suspend fun autoSignIn(owner: Int) {
+        if (owner <= 0 || owner != uid || _signInState.value.isLoading) return
+        if (calendarJob?.isActive != true) getSignInData()
+        val calendar = withTimeoutOrNull(10_000L) {
+            signDataState.first { !it.isLoading }
+        } ?: return
+        if (!calendar.isError && owner == uid && calendar.data?.autoAllowed == true) {
+            signIn(automatic = true)
+        }
+    }
+
+    fun getSignInData() {
+        val owner = uid
+        if (owner <= 0) return
+        bindOwner(owner)
+        calendarJob?.cancel()
+        if (_signInState.value.isError) _signInState.value = CommonUIState()
+        _signInDataState.update { it.copy(isLoading = true, isError = false, errorMsg = null) }
+        calendarJob = viewModelScope.launch {
+            val result = userRepository.getSignData(owner)
+            if (owner != uid) return@launch
+            _signInDataState.value = when (result) {
+                is NetWorkResult.Error -> _signInDataState.value.copy(
+                    isLoading = false, isError = true, errorMsg = result.message,
                 )
+                is NetWorkResult.Success -> CommonUIState(data = result.data)
+            }
+        }
+    }
+
+    fun signIn(automatic: Boolean = false) {
+        val owner = uid
+        val data = _signInDataState.value.data ?: return
+        if (owner <= 0 || owner != data.owner || _signInState.value.isLoading) return
+        _signInState.value = CommonUIState(isLoading = true)
+        submitJob = viewModelScope.launch {
+            val result = userRepository.signIn(owner, data.dailyId, automatic)
+            if (uid != owner) return@launch
+            when (result) {
+                is NetWorkResult.Error -> _signInState.value =
+                    CommonUIState(isError = true, errorMsg = result.message)
+                is NetWorkResult.Success -> {
+                    _signInState.value = CommonUIState(data = result.data)
+                    toastManager.showAsync(result.data)
+                    getSignInData()
+                }
             }
         }
     }

@@ -1,37 +1,39 @@
 package com.par9uet.jm.ui.feature.category
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import com.par9uet.jm.ui.feature.home.OnTabScrollToTop
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.par9uet.jm.core.model.CategoryOrder
 import com.par9uet.jm.data.storage.LocalSettingManager
 import com.par9uet.jm.ui.component.Comic
+import com.par9uet.jm.ui.component.ComicSkeleton
+import com.par9uet.jm.ui.component.LiquidChoices
 import com.par9uet.jm.ui.component.PullRefreshAndLoadMoreGrid
 import com.par9uet.jm.ui.component.adaptiveComicGridCells
+import com.par9uet.jm.ui.feature.home.LocalDockInset
+import com.par9uet.jm.ui.feature.home.CatalogRefreshEffect
+import com.par9uet.jm.ui.feature.home.OnTabScrollToTop
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -44,82 +46,71 @@ fun CategoryScreen(
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val localSetting by settings.localSettingState.collectAsStateWithLifecycle()
     val comics = viewModel.comics.collectAsLazyPagingItems()
-
-    val header: @Composable () -> Unit = {
-      Column {
-        when {
-            directory.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            directory.error != null -> CategoryMessage(directory.error!!, viewModel::loadDirectory)
-            directory.categories.isEmpty() -> CategoryMessage("暂无分类", viewModel::loadDirectory)
-            else -> {
-                CategoryChoices(
-                    choices = (if (directory.categories.none { it.slug == "0" }) listOf("0" to "全部") else emptyList()) +
-                        directory.categories.map { it.slug to it.name },
-                    selected = filter.categorySlug,
-                    onSelect = viewModel::selectCategory,
-                )
-                val children = directory.categories.firstOrNull { it.slug == filter.categorySlug }?.children.orEmpty()
-                if (children.isNotEmpty()) {
-                    key(filter.categorySlug) {
-                        CategoryChoices(
-                            choices = listOf("" to "全部") + children.map { it.slug to it.name },
-                            selected = filter.subCategorySlug.orEmpty(),
-                            onSelect = { viewModel.selectSubCategory(it.takeIf(String::isNotEmpty)) },
+    CatalogRefreshEffect { viewModel.loadDirectory() }
+    val grid = rememberLazyGridState()
+    OnTabScrollToTop("category") { grid.animateScrollToItem(0) }
+    val identity = filter.effectiveSlug + ":" + filter.order.name
+    var previous by rememberSaveable { mutableStateOf(identity) }
+    LaunchedEffect(identity) {
+        if (previous != identity) {
+            previous = identity
+            grid.scrollToItem(0)
+        }
+    }
+    PullRefreshAndLoadMoreGrid(
+        state = grid,
+        onRefresh = {
+            viewModel.loadDirectory(force = true)
+            comics.refresh()
+        },
+        header = {
+            Column {
+                when {
+                    directory.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    directory.error != null || directory.categories.isEmpty() -> {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(directory.error ?: "暂无分类", style = MaterialTheme.typography.bodyMedium)
+                            Button(onClick = { viewModel.loadDirectory(force = true) }) { Text("重新加载分类") }
+                        }
+                    }
+                    else -> {
+                        val choices = directory.categories.map { it.slug to it.name }
+                        LiquidChoices(
+                            labels = choices.map { it.second },
+                            selectedIndex = choices.indexOfFirst { it.first == filter.categorySlug },
+                            onSelect = { viewModel.selectCategory(choices[it].first) },
+                            prominent = true,
                         )
+                        val children = directory.categories.firstOrNull {
+                            it.slug == filter.categorySlug
+                        }?.children.orEmpty()
+                        if (children.isNotEmpty()) key(filter.categorySlug) {
+                            LiquidChoices(
+                                labels = listOf("全部") + children.map { it.name },
+                                selectedIndex = children.indexOfFirst { it.slug == filter.subCategorySlug } + 1,
+                                onSelect = { viewModel.selectSubCategory(children.getOrNull(it - 1)?.slug) },
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp)
                     }
                 }
+                LiquidChoices(
+                    labels = CategoryOrder.entries.map { it.label },
+                    selectedIndex = filter.order.ordinal,
+                    onSelect = { viewModel.selectOrder(CategoryOrder.entries[it]) },
+                )
             }
-        }
-        CategoryChoices(
-            choices = CategoryOrder.entries.map { it.name to it.label },
-            selected = filter.order.name,
-            onSelect = { viewModel.selectOrder(CategoryOrder.valueOf(it)) },
-        )
-        HorizontalDivider()
-      }
-    }
-    Column(Modifier.fillMaxSize()) {
-        val refresh = comics.loadState.refresh
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            // A new filter has its own scroll state; returning to this tab retains the current one.
-            key(filter) {
-                val gridState = rememberLazyGridState()
-                OnTabScrollToTop("category") { gridState.animateScrollToItem(0) }
-                PullRefreshAndLoadMoreGrid(
-                    state = gridState,
-                    header = header,
-                    lazyPagingItems = comics,
-                    key = { it.id },
-                    columns = adaptiveComicGridCells(localSetting.searchGridColumns),
-                    modifier = Modifier.fillMaxSize(),
-                ) { Comic(it) }
-            }
-            if (comics.itemCount == 0 && refresh is LoadState.NotLoading &&
-                comics.loadState.append.endOfPaginationReached) {
-                CategoryMessage("暂无漫画", comics::refresh, Modifier.align(Alignment.Center))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CategoryChoices(choices: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        choices.forEach { (value, label) ->
-            FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(label) })
-        }
-    }
-}
-
-@Composable
-private fun CategoryMessage(message: String, retry: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(message, style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = retry) { Text("重试") }
-        }
-    }
+        },
+        lazyPagingItems = comics,
+        key = { it.id },
+        columns = adaptiveComicGridCells(localSetting.searchGridColumns),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalDockInset.current + 12.dp),
+        emptyMessage = "暂无作品",
+        skeleton = { ComicSkeleton() },
+    ) { Comic(it) }
 }

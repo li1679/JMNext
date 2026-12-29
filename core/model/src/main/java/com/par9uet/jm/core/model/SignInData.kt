@@ -12,6 +12,12 @@ data class SignInData(
     val backgroundPc: String? = null,
     val backgroundPhone: String? = null,
     val record: List<List<SignInRecord>>? = null,
+    val owner: Int = 0,
+    val asOf: String = "",
+    val signedToday: Boolean = false,
+    val monthlyStreak: Int = 0,
+    val autoAllowed: Boolean = false,
+    val receipt: String? = null,
 ) {
     data class SignInDataDateMapValue(
         val isSign: Boolean,

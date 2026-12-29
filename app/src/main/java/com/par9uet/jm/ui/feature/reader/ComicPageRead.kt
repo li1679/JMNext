@@ -1,195 +1,93 @@
 package com.par9uet.jm.ui.feature.reader
 
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import com.par9uet.jm.core.designsystem.liquid.LocalMotionPolicy
+import com.par9uet.jm.domain.image.ComicPicImageState
 import com.par9uet.jm.ui.component.ComicPicImage
-import com.par9uet.jm.ui.feature.reader.ComicReadViewModel
-import kotlinx.coroutines.flow.filter
-import org.koin.androidx.compose.koinViewModel
+import kotlinx.coroutines.launch
 
-// 过短（如 60ms）时 animateScrollToPage 近似硬切，反而被感知成卡顿
-private const val CLICK_PAGE_TURN_ANIMATION_MS = 180
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ComicPageRead(
-    pagerState: PagerState,
-    targetIndex: Int,
-    zoomState: ReaderZoomState,
-    comicReadViewModel: ComicReadViewModel = koinViewModel(),
-    tapOnly: Boolean = false,
-    onUpdateSliderValue: (value: Float) -> Unit
+internal fun ComicPageRead(
+    pages: List<ComicPicImageState>,
+    model: ComicReadViewModel,
+    jump: Int?,
+    onJumpFinished: () -> Unit,
+    zoom: ReaderZoomState,
+    tapOnly: Boolean,
+    recover: (Int) -> Unit,
 ) {
-    var currentIndexState by comicReadViewModel.currentIndexState
-    val comicPicState by comicReadViewModel.comicPicState.collectAsStateWithLifecycle()
-    val list = comicPicState.data ?: listOf()
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val updateSlider by rememberUpdatedState(onUpdateSliderValue)
-    var clickTargetIndex by remember { mutableIntStateOf(-1) }
-
-    // 点击翻页：等待 animateScrollToPage 动画完成后再更新状态
-    LaunchedEffect(clickTargetIndex) {
-        if (clickTargetIndex < 0) return@LaunchedEffect
-        if (list.isEmpty()) {
-            clickTargetIndex = -1
-            return@LaunchedEffect
+    val motion = LocalMotionPolicy.current.expressive
+    val initial = remember(model) { model.currentIndexState.intValue }
+    val pager = rememberPagerState(initialPage = initial) { pages.size }
+    val dragging by pager.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragging) {
+        if (dragging) model.hideToolBar()
+    }
+    LaunchedEffect(jump) {
+        if (jump != null) {
+            pager.scrollToPage(jump.coerceIn(pages.indices))
+            onJumpFinished()
         }
-        val target = clickTargetIndex.coerceIn(0, maxOf(0, list.lastIndex))
-        if (target == pagerState.currentPage) {
-            clickTargetIndex = -1
-            return@LaunchedEffect
+    }
+    LaunchedEffect(pager, pages) {
+        snapshotFlow { pager.currentPage to pager.isScrollInProgress }
+            .collect { (index, moving) ->
+                if (index != model.currentIndexState.intValue) {
+                    zoom.reset()
+                    model.currentIndexState.intValue = index
+                }
+                model.setViewport(index, index, moving, context)
+            }
+    }
+    Box(
+        Modifier.fillMaxSize().clipToBounds().readerGestures(zoom, scroll = false) { point, size ->
+            val step = when {
+                point.x < size.width / 3f -> -1
+                point.x > size.width * 2f / 3f -> 1
+                else -> 0
+            }
+            val target = pager.currentPage + step
+            if (step == 0 || zoom.isZoomed || target !in pages.indices) {
+                model.triggerToolBar()
+            } else {
+                model.hideToolBar()
+                scope.launch {
+                    if (motion) pager.animateScrollToPage(target, animationSpec = tween(175))
+                    else pager.scrollToPage(target)
+                }
+            }
         }
-        try {
-            pagerState.animateScrollToPage(
-                page = target,
-                animationSpec = tween(durationMillis = CLICK_PAGE_TURN_ANIMATION_MS)
+    ) {
+        HorizontalPager(
+            modifier = Modifier.fillMaxSize().readerZoom(zoom),
+            state = pager,
+            key = { it },
+            userScrollEnabled = !tapOnly && !zoom.isZoomed
+        ) { index ->
+            ComicPicImage(
+                comicPicImageState = pages[index],
+                onRetry = recover,
+                isOnScreen = { pager.layoutInfo.visiblePagesInfo.any { it.index == index } },
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit
             )
-        } finally {
-            clickTargetIndex = -1
         }
-    }
-
-    LaunchedEffect(targetIndex, list.size) {
-        if (list.isEmpty()) return@LaunchedEffect
-        val target = targetIndex.coerceIn(0, list.lastIndex)
-        if (target == pagerState.currentPage) return@LaunchedEffect
-        pagerState.animateScrollToPage(target)
-    }
-
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.isScrollInProgress }
-            .filter { it }
-            .collect {
-                comicReadViewModel.hideToolBar()
-            }
-    }
-
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .collect { newPage ->
-                if (newPage != currentIndexState) {
-                    updateSlider(newPage.toFloat())
-                    currentIndexState = newPage
-                    comicReadViewModel.decodeIndex(newPage, context)
-                }
-            }
-    }
-
-    val readerModifier = Modifier
-        .fillMaxSize()
-        .readerZoomable(zoomState)
-
-    val clickModifier = if (tapOnly) {
-        Modifier.pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val down = awaitFirstDown(
-                        requireUnconsumed = false,
-                        pass = PointerEventPass.Final
-                    )
-                    val up = waitForUpOrCancellation(pass = PointerEventPass.Final)
-                    if (up != null && !up.isConsumed) {
-                        val distance = (up.position - down.position).getDistance()
-                        if (distance < 10.dp.toPx()) {
-                            val screenWidth = size.width
-                            val clickX = up.position.x
-
-                            when {
-                                list.isEmpty() -> {
-                                    comicReadViewModel.triggerToolBar()
-                                }
-
-                                clickX < screenWidth / 3 -> {
-                                    val target = (pagerState.currentPage - 1).coerceAtLeast(0)
-                                    clickTargetIndex = target
-                                }
-
-                                clickX > screenWidth * 2 / 3 -> {
-                                    val target = (pagerState.currentPage + 1).coerceAtMost(maxOf(0, list.lastIndex))
-                                    clickTargetIndex = target
-                                }
-
-                                else -> {
-                                    comicReadViewModel.triggerToolBar()
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        Modifier.pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val down = awaitFirstDown(
-                        requireUnconsumed = true,
-                        pass = PointerEventPass.Final
-                    )
-                    val up = waitForUpOrCancellation(pass = PointerEventPass.Final)
-                    if (up != null && !up.isConsumed) {
-                        val distance = (up.position - down.position).getDistance()
-                        if (distance < 10.dp.toPx()) {
-                            val screenWidth = size.width
-                            val clickX = up.position.x
-
-                            when {
-                                list.isEmpty() -> {
-                                    comicReadViewModel.triggerToolBar()
-                                }
-
-                                clickX < screenWidth / 3 -> {
-                                    val target = (pagerState.currentPage - 1).coerceAtLeast(0)
-                                    clickTargetIndex = target
-                                }
-
-                                clickX > screenWidth * 2 / 3 -> {
-                                    val target = (pagerState.currentPage + 1).coerceAtMost(maxOf(0, list.lastIndex))
-                                    clickTargetIndex = target
-                                }
-
-                                else -> {
-                                    comicReadViewModel.triggerToolBar()
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    HorizontalPager(
-        modifier = readerModifier.then(clickModifier),
-        state = pagerState,
-        userScrollEnabled = !tapOnly && !zoomState.isZoomed
-    ) { page ->
-        val item = list.getOrNull(page) ?: return@HorizontalPager
-        ComicPicImage(
-            comicPicImageState = item,
-            modifier = Modifier
-                .fillMaxSize(),
-            contentScale = ContentScale.Fit
-        )
     }
 }

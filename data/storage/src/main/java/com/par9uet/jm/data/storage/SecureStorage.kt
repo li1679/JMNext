@@ -10,12 +10,14 @@ class SecureStorage(
     context: Context,
     private val gson: Gson = GsonBuilder().create()
 ) {
-    private val cryptoManager = CryptoManager()
-    val sharedPreferences: SharedPreferences =
+    private val cryptoManager by lazy { CryptoManager() }
+    val sharedPreferences: SharedPreferences by lazy {
         context.getSharedPreferences("jm-mobile-g-data", Context.MODE_PRIVATE)
+    }
 
-    fun <T> set(key: String, t: T) {
-        val json = gson.toJson(t)
+    fun <T> set(key: String, t: T) = setJson(key, gson.toJson(t))
+
+    internal fun setJson(key: String, json: String) {
         sharedPreferences.edit {
             putString(key, cryptoManager.encrypt(json))
         }
@@ -48,5 +50,14 @@ class SecureStorage(
         sharedPreferences.edit {
             remove(key)
         }
+    }
+
+    internal fun setTogether(vararg values: Pair<String, Any>) {
+        val encrypted = values.map { (key, value) -> key to cryptoManager.encrypt(gson.toJson(value)) }
+        sharedPreferences.edit { encrypted.forEach { (key, value) -> putString(key, value) } }
+    }
+
+    internal fun removeTogether(vararg keys: String) {
+        sharedPreferences.edit { keys.forEach { remove(it) } }
     }
 }

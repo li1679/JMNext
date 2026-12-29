@@ -16,7 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,13 +29,15 @@ import com.materialkolor.PaletteStyle
 import com.materialkolor.rememberDynamicColorScheme
 import com.par9uet.jm.core.common.LAUNCH_THEME_KEY_DARK
 import com.par9uet.jm.core.common.LAUNCH_THEME_PREFS
+import com.par9uet.jm.core.designsystem.liquid.MirrorHost
+import com.par9uet.jm.core.designsystem.liquid.MotionEnvironment
+import com.par9uet.jm.core.designsystem.util.PlaceholderHost
 import com.par9uet.jm.core.model.COLOR_PALETTE_PRESET_DEFAULT
 import com.par9uet.jm.core.model.COLOR_PALETTE_PRESET_FOREST
 import com.par9uet.jm.core.model.COLOR_PALETTE_PRESET_LAVENDER
 import com.par9uet.jm.core.model.COLOR_PALETTE_PRESET_MONET
 import com.par9uet.jm.core.model.COLOR_PALETTE_PRESET_OCEAN
 import com.par9uet.jm.core.model.COLOR_PALETTE_PRESET_SUNSET
-import com.par9uet.jm.core.model.LocalSetting
 import com.par9uet.jm.data.storage.LocalSettingManager
 import org.koin.compose.getKoin
 
@@ -51,21 +55,38 @@ object ExtendedTheme {
  * 各预设的种子色。整套 ColorScheme 由种子经 HCT 推导，不要手工逐个覆盖强调色，
  * 否则 surface 系列不跟着变、各预设观感趋同。默认预设走手写中性板，不在此列。
  */
-private val PRESET_SEEDS: Map<String, Color> = mapOf(
-    COLOR_PALETTE_PRESET_OCEAN to Color(0xFF00696D),
-    COLOR_PALETTE_PRESET_SUNSET to Color(0xFF8C5000),
-    COLOR_PALETTE_PRESET_FOREST to Color(0xFF2E6B3E),
-    COLOR_PALETTE_PRESET_LAVENDER to Color(0xFF6750A4),
-)
-
-private val FALLBACK_SEED = Color(0xFF4F5F7F)
+private data class ThemeSelection(
+    val theme: String,
+    val colorPalettePreset: String,
+    val customColorPrimary: String?,
+    val customColorSecondary: String?,
+    val customColorTertiary: String?,
+    val customColorError: String?,
+) {
+    fun seedColor(): Color = customColorPrimary?.toColorOrNull() ?: when (colorPalettePreset) {
+        COLOR_PALETTE_PRESET_OCEAN -> Color(0xFF00696D)
+        COLOR_PALETTE_PRESET_SUNSET -> Color(0xFF8C5000)
+        COLOR_PALETTE_PRESET_FOREST -> Color(0xFF2E6B3E)
+        COLOR_PALETTE_PRESET_LAVENDER -> Color(0xFF6750A4)
+        else -> Color(0xFF4F5F7F)
+    }
+}
 
 @Composable
 fun AppTheme(
     localSettingManager: LocalSettingManager = getKoin().get(),
     content: @Composable () -> Unit
 ) {
-    val setting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
+    val settings = localSettingManager.localSettingState.collectAsStateWithLifecycle()
+    // Changes to reader, queue or privacy preferences don't invalidate the theme tree.
+    val setting by remember(settings) {
+        derivedStateOf {
+            with(settings.value) {
+                ThemeSelection(theme, colorPalettePreset, customColorPrimary, customColorSecondary,
+                    customColorTertiary, customColorError)
+            }
+        }
+    }
     val context = LocalContext.current
     val isDark = when (setting.theme) {
         "auto" -> isSystemInDarkTheme()
@@ -75,14 +96,14 @@ fun AppTheme(
     // 仅当用户选择「莫奈取色」预设时才用系统动态色，其余一律走种子色推导
     val supportDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val useMonet = setting.colorPalettePreset == COLOR_PALETTE_PRESET_MONET && supportDynamic
-    // 默认预设 + 未自定义主色时走极简中性板；一旦用户自己取了色，
+    // 默认预设 + 未自定义主色时使用墨白配色；一旦用户自己取了色，
     // 说明他要的就是彩色，此时回到种子推导
     val useMinimal = setting.colorPalettePreset == COLOR_PALETTE_PRESET_DEFAULT &&
         setting.customColorPrimary.isNullOrBlank()
 
     val colorScheme: ColorScheme = when {
-        useMonet && isDark -> dynamicDarkColorScheme(context)
-        useMonet -> dynamicLightColorScheme(context)
+        useMonet && isDark -> remember(context, context.resources.configuration) { dynamicDarkColorScheme(context) }
+        useMonet -> remember(context, context.resources.configuration) { dynamicLightColorScheme(context) }
         useMinimal && isDark -> MinimalDarkColorScheme
         useMinimal -> MinimalLightColorScheme
         else -> rememberDynamicColorScheme(
@@ -96,16 +117,16 @@ fun AppTheme(
             style = PaletteStyle.TonalSpot,
         )
     }
-    val extendedColorScheme = extendedColorSchemeFor(colorScheme)
+    val extendedColorScheme = remember(colorScheme) { extendedColorSchemeFor(colorScheme) }
 
     // 明文标记供 MainActivity 在 onCreate 阶段挑选启动窗口背景，
     // 那里无法承受解密加密 prefs 的代价
     LaunchedEffect(isDark) {
         runCatching {
-            context.getSharedPreferences(LAUNCH_THEME_PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(LAUNCH_THEME_KEY_DARK, isDark)
-                .apply()
+            val prefs = context.getSharedPreferences(LAUNCH_THEME_PREFS, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(LAUNCH_THEME_KEY_DARK, !isDark) != isDark) {
+                prefs.edit().putBoolean(LAUNCH_THEME_KEY_DARK, isDark).apply()
+            }
         }
     }
 
@@ -131,20 +152,20 @@ fun AppTheme(
             typography = AppTypography,
             shapes = AppShapes,
         ) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = colorScheme.background,
-                content = content
-            )
+            MotionEnvironment {
+                MirrorHost {
+                    PlaceholderHost {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = colorScheme.background,
+                            content = content
+                        )
+                    }
+                }
+            }
         }
     }
 }
-
-/** 当前配色的种子色：用户自定义主色优先，否则取预设种子 */
-private fun LocalSetting.seedColor(): Color =
-    customColorPrimary?.toColorOrNull()
-        ?: PRESET_SEEDS[colorPalettePreset]
-        ?: FALLBACK_SEED
 
 private fun String.toColorOrNull(): Color? = runCatching {
     val hex = removePrefix("#")

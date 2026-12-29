@@ -5,9 +5,15 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="file" path="jm-core.db" />
+        <exclude domain="file" path="jm-core.db-shm" />
+        <exclude domain="file" path="jm-core.db-wal" />
         <exclude domain="sharedpref" path="jm-mobile-g-data.xml" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="file" path="jm-core.db" />
+        <exclude domain="file" path="jm-core.db-shm" />
+        <exclude domain="file" path="jm-core.db-wal" />
         <exclude domain="sharedpref" path="jm-mobile-g-data.xml" />
     </device-transfer>
 </data-extraction-rules>

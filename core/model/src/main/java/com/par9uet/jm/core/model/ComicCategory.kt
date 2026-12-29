@@ -21,4 +21,11 @@ data class CategoryFilter(
     val effectiveSlug: String get() = subCategorySlug?.let { "${categorySlug}_$it" } ?: categorySlug
 }
 
-data class CategoryComicPage(val comics: List<Comic>, val nextPage: Int?)
+data class CategoryComicPage(val comics: List<Comic>, val nextPage: Int?, val cursorExpired: Boolean = false)
+
+data class CategoryDirectory(
+    val categories: List<ComicCategory>,
+    val slug: String,
+    val sub: String?,
+    val search: Boolean,
+)

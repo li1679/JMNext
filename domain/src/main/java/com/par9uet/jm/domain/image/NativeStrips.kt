@@ -9,7 +9,7 @@ internal object NativeStrips {
 
     private val libraryLoaded by lazy {
         try {
-            System.loadLibrary("jm_native_strips")
+            System.loadLibrary("jm_core")
             true
         } catch (_: UnsatisfiedLinkError) {
             false
@@ -17,6 +17,25 @@ internal object NativeStrips {
             false
         }
     }
+
+    /** Only for an unpublished BitmapFactory result owned by this decode job. */
+    fun restore(bitmap: Bitmap, seed: Int): Boolean {
+        if (!libraryLoaded || !bitmap.isMutable || bitmap.config != Bitmap.Config.ARGB_8888 ||
+            (bitmap.hasAlpha() && !bitmap.isPremultiplied) ||
+            bitmap.colorSpace != ColorSpace.get(ColorSpace.Named.SRGB)
+        ) return false
+        return try {
+            when (nativeRestore(bitmap, seed)) {
+                COPY_OK -> true
+                UNLOCK_FAILED -> error("AndroidBitmap_unlockPixels failed after native restore")
+                else -> false
+            }
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
+    }
+
+    private external fun nativeRestore(bitmap: Bitmap, seed: Int): Int
 
     /**
      * Copies into a freshly created, transparent [destination]. The source must stay readable

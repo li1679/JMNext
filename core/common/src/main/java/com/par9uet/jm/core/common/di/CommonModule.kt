@@ -3,7 +3,6 @@ package com.par9uet.jm.core.common.di
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.Strictness
-import com.par9uet.jm.core.common.InitManager
 import com.par9uet.jm.core.common.LauncherDisguiseApplier
 import com.par9uet.jm.core.common.ToastManager
 import com.par9uet.jm.core.common.log
@@ -27,6 +26,5 @@ val commonModule = module {
     single<Gson> { GsonBuilder().setStrictness(Strictness.LENIENT).serializeNulls().create() }
 
     single { ToastManager() }
-    single { InitManager() }
     single { LauncherDisguiseApplier(get()) }
 }

@@ -5,11 +5,6 @@
 -keep class com.par9uet.jm.domain.store.BackupFile { *; }
 -keep class com.par9uet.jm.domain.store.BackupContentOptions { *; }
 -keep class com.par9uet.jm.domain.store.ComicCacheBackup { *; }
--keep class com.par9uet.jm.domain.store.ComicGroupBackup { *; }
--keep class com.par9uet.jm.domain.store.ChapterBackup { *; }
-# 下载目录里的 config.json 同样经 Gson 读写，且需要跨版本兼容
--keep class com.par9uet.jm.domain.cache.DownloadComicCacheConfig { *; }
--keep class com.par9uet.jm.domain.cache.DownloadComicCacheChapter { *; }
 
 # WorkManager 按类名反射实例化 Worker
 -keep class * extends androidx.work.ListenableWorker { *; }
@@ -17,5 +12,6 @@
 
 # Rust 的 JNI 导出符号依赖类名和方法名。
 -keepclasseswithmembernames class com.par9uet.jm.domain.image.NativeStrips {
+    native int nativeRestore(android.graphics.Bitmap, int);
     native int nativeCopy(android.graphics.Bitmap, android.graphics.Bitmap, int, boolean);
 }

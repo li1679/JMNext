@@ -21,13 +21,6 @@
 -keep class kotlin.Metadata { *; }
 -dontwarn kotlinx.coroutines.**
 
-# Retrofit：接口方法上的注解要在运行时可读，泛型签名要保留
--keepattributes RuntimeVisibleParameterAnnotations
--keepclasseswithmembers class * {
-    @retrofit2.http.* <methods>;
-}
--keep,allowobfuscation interface <1>
--dontwarn retrofit2.**
 -dontwarn javax.annotation.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
 
@@ -43,8 +36,6 @@
 
 -dontwarn org.koin.**
 
-# OkHttp 的 Cookie 经 Gson 持久化
--keep class okhttp3.Cookie { *; }
 -dontwarn okhttp3.**
 
 # 核心库脱糖：保留脱糖后的 java.time 实现（j$.* 包），

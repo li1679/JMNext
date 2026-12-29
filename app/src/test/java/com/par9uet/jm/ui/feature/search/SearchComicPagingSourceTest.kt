@@ -2,13 +2,15 @@
 
  import androidx.paging.PagingSource
  import com.par9uet.jm.core.model.Comic
- import com.par9uet.jm.core.model.ComicCategory
+ import com.par9uet.jm.core.model.CategoryDirectory
  import com.par9uet.jm.core.model.ComicImagePage
  import com.par9uet.jm.core.model.ComicSearchOrderFilter
  import com.par9uet.jm.core.model.CategoryFilter
  import com.par9uet.jm.core.model.CategoryComicPage
  import com.par9uet.jm.core.model.Comment
- import com.par9uet.jm.core.model.HomeComicSwiperItem
+ import com.par9uet.jm.core.model.HomeFeedResult
+ import com.par9uet.jm.data.repository.HomeAction
+ import kotlinx.coroutines.flow.Flow
  import com.par9uet.jm.core.model.PageData
  import com.par9uet.jm.core.model.WeekData
  import com.par9uet.jm.data.network.model.NetWorkResult
@@ -19,16 +21,17 @@
 
  class SearchComicPagingSourceTest {
      @Test
-     fun filtersSingleKnownTagAndKeepsServerPagination() = runTest {
+     fun preservesFilteredServerPageBoundaries() = runTest {
          val repository = FakeComicRepository()
          val source = SearchComicPagingSource(repository, SearchComicFilter(excludedTags = listOf("a")))
          val result = source.load(PagingSource.LoadParams.Refresh(null, 60, false)) as PagingSource.LoadResult.Page
          assertEquals(listOf(2), result.data.map { it.id })
-         assertEquals(2, result.nextKey)
+         assertEquals(3, result.nextKey)
+         assertEquals(listOf("a"), repository.lastExcluded)
      }
 
      @Test
-     fun filtersMultipleKnownTags() = runTest {
+     fun sendsHiddenTagsSeparatelyFromEditableText() = runTest {
          val repository = FakeComicRepository()
          val source = SearchComicPagingSource(
              comicRepository = repository,
@@ -47,29 +50,33 @@
          )
 
          val page = result as PagingSource.LoadResult.Page<Int, Comic>
-         assertEquals("artist -a -b", repository.lastSearchContent)
+         assertEquals("artist", repository.lastSearchContent)
+         assertEquals(listOf("a", "b"), repository.lastExcluded)
          assertEquals(listOf(2), page.data.map { it.id })
      }
 
      private class FakeComicRepository : ComicRepository {
-         override suspend fun getCategories(): NetWorkResult<List<ComicCategory>> = unused()
-         override suspend fun getCategoryComics(page: Int, filter: CategoryFilter): NetWorkResult<CategoryComicPage> = unused()
+         override suspend fun getCategories(current: CategoryFilter, force: Boolean): NetWorkResult<CategoryDirectory> = unused()
+         override suspend fun getCategoryComics(page: Int, filter: CategoryFilter, cursor: Long): NetWorkResult<CategoryComicPage> = unused()
          var lastSearchContent: String? = null
+         var lastExcluded: List<String>? = null
 
          override suspend fun getComicList(
              page: Int,
              order: ComicSearchOrderFilter,
-             searchContent: String
+             searchContent: String,
+             excludedTags: List<String>,
+             cursor: Long,
          ): NetWorkResult<PageData<Comic>> {
              lastSearchContent = searchContent
+             lastExcluded = excludedTags
              return NetWorkResult.Success(
                  PageData(
                      list = listOf(
-                         Comic.create(1, "comic 1", listOf("author")).copy(tagList = listOf("a")),
                          Comic.create(2, "comic 2", listOf("author")),
                      ),
-                     total = 2,
-                     nextPage = 2,
+                     total = 180,
+                     nextPage = 3,
                      searchQuery = searchContent,
                  )
              )
@@ -79,23 +86,21 @@
              error("List filtering must not request details")
          }
 
-         override suspend fun likeComic(id: Int): NetWorkResult<Unit> = unused()
-         override suspend fun collectComic(id: Int): NetWorkResult<Unit> = unused()
-         override suspend fun unCollectComic(id: Int): NetWorkResult<Unit> = unused()
-         override suspend fun getHomeSwiperComicList(): NetWorkResult<List<HomeComicSwiperItem>> = unused()
+         override fun home(actions: Flow<HomeAction>): Flow<HomeFeedResult> = unused()
+         override suspend fun hotTags(): NetWorkResult<List<String>> = unused()
          override suspend fun getComicPicList(id: Int): NetWorkResult<ComicImagePage> = unused()
+         override suspend fun openChapter(id: Int): NetWorkResult<com.par9uet.jm.core.model.ReaderChapter> = unused()
          override suspend fun downloadImageBytes(comicId: Int, imageIndex: Int): ByteArray? = unused()
-         override suspend fun getWeekData(): NetWorkResult<WeekData> = unused()
+         override suspend fun downloadBackgroundImageBytes(comicId: Int, imageIndex: Int): ByteArray? = unused()
+         override suspend fun getWeekData(issue: String?, section: String?, force: Boolean): NetWorkResult<WeekData> = unused()
          override suspend fun getWeekRecommendComicList(
-             page: Int, categoryId: String, typeId: String
+             page: Int, categoryId: String, typeId: String, cursor: Long
          ): NetWorkResult<PageData<Comic>> = unused()
          override suspend fun getCommentList(page: Int, comicId: Int): NetWorkResult<PageData<Comment>> = unused()
          override suspend fun comment(content: String, comicId: Int, commentId: Int?): NetWorkResult<Unit> = unused()
-         override suspend fun likeComment(commentId: Int): NetWorkResult<Unit> = unused()
          override suspend fun createFavoriteFolder(name: String): NetWorkResult<Unit> = unused()
          override suspend fun deleteFavoriteFolder(folderId: String): NetWorkResult<Unit> = unused()
          override suspend fun renameFavoriteFolder(folderId: String, newName: String): NetWorkResult<Unit> = unused()
-         override suspend fun moveComicToFolder(comicId: Int, folderId: String): NetWorkResult<Unit> = unused()
 
          private fun unused(): Nothing {
              throw UnsupportedOperationException("Unused fake repository method")

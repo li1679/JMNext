@@ -10,7 +10,10 @@ data class ComicReadHistory(
     val readChapterIds: List<Int> = emptyList(),
     val lastPageIndex: Int = 0,
     val lastChapterPageCount: Int = 0,
+    val lastReadAt: Long = 0L,
 )
+
+data class ReadingTarget(val chapter: Int, val resumed: Boolean, val progress: ComicReadHistory?)
 
 class ReadHistoryStorage(
     private val secureStorage: SecureStorage

@@ -1,41 +1,40 @@
 package com.par9uet.jm.data.storage
 
-import com.google.gson.reflect.TypeToken
+import com.google.gson.JsonObject
 import com.par9uet.jm.core.model.User
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
-class UserStorage(
-    private val secureStorage: SecureStorage
-) {
-    companion object {
-        private const val STORAGE_KEY = "user"
+/** The snapshot owner and saved session change together, before observers reload the home feed. */
+class UserStorage(private val storage: SecureStorage) {
+    private companion object {
+        const val USER = "user"
+        const val SESSION = "jm-source-session"
     }
 
-    private var _state = MutableStateFlow<User?>(null)
-    val state = _state.asStateFlow()
+    private var current: User? = null
 
-    fun set(user: User) {
-        _state.update {
-            user
+    @Synchronized
+    fun get(): User = current ?: (storage.get<User>(USER, User::class.java) ?: User.create())
+        .also { current = it }
+
+    @Synchronized
+    fun session(): JsonObject? = storage.get(SESSION, JsonObject::class.java)
+
+    @Synchronized
+    fun save(user: User, session: JsonObject) {
+        current = user
+        try {
+            storage.setTogether(USER to user, SESSION to session)
+        } catch (e: Exception) {
+            // Keep the authenticated identity for this process, not a stale
+            // account on the next start if the keystore refused persistence.
+            storage.removeTogether(USER, SESSION)
+            throw e
         }
-        secureStorage.set(STORAGE_KEY, this.state.value)
     }
 
-    fun get(): User {
-        if (_state.value == null) {
-            _state.update {
-                secureStorage.get(STORAGE_KEY, object : TypeToken<User>() {}.type) ?: User.create()
-            }
-        }
-        return _state.value ?: User.create()
-    }
-
+    @Synchronized
     fun remove() {
-        _state.update {
-            User.create()
-        }
-        secureStorage.remove(STORAGE_KEY)
+        current = User.create()
+        storage.removeTogether(USER, SESSION)
     }
 }

@@ -1,60 +1,67 @@
 package com.par9uet.jm.ui.feature.download
 
+import com.par9uet.jm.data.database.model.DownloadComicGroup
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.par9uet.jm.ui.component.CommonScaffold
-import com.par9uet.jm.navigation.LocalMainNavController
-import com.par9uet.jm.ui.feature.download.DownloadComicGroup
-import com.par9uet.jm.ui.feature.download.DownloadViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.par9uet.jm.core.designsystem.liquid.jellyPress
+import com.par9uet.jm.core.designsystem.liquid.liquidGlass
+import com.par9uet.jm.core.designsystem.liquid.particleBurst
 import com.par9uet.jm.data.storage.LocalSettingManager
+import com.par9uet.jm.navigation.LocalMainNavController
+import com.par9uet.jm.ui.component.CommonScaffold
+import com.par9uet.jm.ui.component.adaptiveComicGridCells
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinActivityViewModel
 
@@ -63,380 +70,185 @@ fun DownloadScreen(
     downloadViewModel: DownloadViewModel = koinActivityViewModel(),
     localSettingManager: LocalSettingManager = getKoin().get()
 ) {
-    val mainNavController = LocalMainNavController.current
-    val completeGroups by downloadViewModel.completeGroups.collectAsStateWithLifecycle()
-    val activeGroups by downloadViewModel.activeGroups.collectAsStateWithLifecycle()
-    val errorGroups by downloadViewModel.errorGroups.collectAsStateWithLifecycle()
-    val editState by downloadViewModel.editState.collectAsStateWithLifecycle()
-    val localSetting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
-    var completeExpanded by rememberSaveable { mutableStateOf(true) }
-    var activeExpanded by rememberSaveable { mutableStateOf(true) }
-    var errorExpanded by rememberSaveable { mutableStateOf(true) }
-
-    // 通知权限在此按需申请：用户来到缓存页说明确实要用下载功能，申请上下文清楚。
-    // 权限只影响进度通知，拒绝不影响下载本身。
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { }
+    val nav = LocalMainNavController.current
+    val model = downloadViewModel
+    val complete by model.completeGroups.collectAsStateWithLifecycle()
+    val active by model.activeGroups.collectAsStateWithLifecycle()
+    val failed by model.errorGroups.collectAsStateWithLifecycle()
+    val edit by model.editState.collectAsStateWithLifecycle()
+    val setting by localSettingManager.localSettingState.collectAsStateWithLifecycle()
+    var showComplete by rememberSaveable { mutableStateOf(true) }
+    var showActive by rememberSaveable { mutableStateOf(true) }
+    var showFailed by rememberSaveable { mutableStateOf(true) }
+    var toDelete by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var reDownload by remember { mutableStateOf(false) }
+    var burst by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
-    LaunchedEffect(localSetting.showComicCacheNotification) {
-        if (!localSetting.showComicCacheNotification) return@LaunchedEffect
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(setting.showComicCacheNotification) {
+        if (setting.showComicCacheNotification && Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    BackHandler(enabled = edit.editing) { model.clearSelection() }
+
+    fun open(group: DownloadComicGroup) {
+        if (edit.editing) model.toggleSelected(group.itemIds)
+        else nav.navigate("downloadComicDetail/" + group.id) { launchSingleTop = true }
     }
 
-    CommonScaffold(title = "下载") {
-        Column {
-            if (editState.editing) {
-                // 仅当选中项中存在"正在缓存"分组时才显示暂停/继续按钮
-                val activeItemIds = remember(activeGroups) {
-                    activeGroups.flatMap { it.itemIds }.toSet()
-                }
-                val showPauseResume = remember(editState.selectedIds, activeItemIds) {
-                    editState.selectedIds.any { it in activeItemIds }
-                }
+    CommonScaffold(
+        title = "下载",
+        titleContent = {
+            Text(
+                if (edit.editing) "已选 " + edit.selectedIds.size + " 章" else "下载",
+                modifier = Modifier.particleBurst(burst),
+                fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        onNavigateBack = { if (edit.editing) model.clearSelection() else nav.popBackStack() },
+        bottomBar = {
+            if (edit.editing) {
+                val chosen = active.filter { it.itemIds.any(edit.selectedIds::contains) }
                 DownloadEditBar(
-                    selectedCount = editState.selectedIds.size,
-                    showPauseResume = showPauseResume,
-                    onClose = downloadViewModel::clearSelection,
-                    onDelete = downloadViewModel::deleteSelected,
-                    onPause = downloadViewModel::pauseSelected,
-                    onStart = downloadViewModel::startSelected,
-                    onRedownload = downloadViewModel::redownloadSelected
+                    pause = chosen.any { it.status != "paused" },
+                    resume = chosen.any { it.status == "paused" },
+                    onClose = model::clearSelection,
+                    onDelete = { toDelete = edit.selectedIds },
+                    onPause = model::pauseSelected,
+                    onStart = model::startSelected,
+                    onRedownload = { reDownload = true }
                 )
             }
-            val activeCount = activeGroups.size
-            val errorCount = errorGroups.size
-            val completeCount = completeGroups.size
-            val totalCount = activeCount + errorCount + completeCount
-
-            if (totalCount == 0) {
-                DownloadEmptyState()
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = 12.dp,
-                        vertical = 8.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+        }
+    ) {
+        if (active.isEmpty() && failed.isEmpty() && complete.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (activeCount > 0) {
-                        item {
-                            DownloadSectionHeader(
-                                title = "正在缓存",
-                                count = activeCount,
-                                expanded = activeExpanded,
-                                onClick = { activeExpanded = !activeExpanded },
-                                accentColor = MaterialTheme.colorScheme.primary,
-                                icon = Icons.Rounded.Schedule
-                            )
-                        }
-                        if (activeExpanded) {
-                            items(activeGroups, key = { "active_${it.id}" }) { group ->
-                                DownloadRowItem(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    group = group,
-                                    editing = editState.editing,
-                                    selected = editState.selectedIds.containsAll(group.itemIds),
-                                    onClick = {
-                                        if (editState.editing) {
-                                            downloadViewModel.toggleSelected(group.itemIds)
-                                        } else {
-                                            mainNavController.navigate("downloadComicDetail/${group.id}")
-                                        }
-                                    },
-                                    onLongClick = { downloadViewModel.enterEdit(group.itemIds) },
-                                    onCancel = { downloadViewModel.deleteMany(group.itemIds) }
-                                )
-                            }
-                        }
-                    }
-
-                    if (completeCount > 0) {
-                        item {
-                            DownloadSectionHeader(
-                                title = "缓存完成",
-                                count = completeCount,
-                                expanded = completeExpanded,
-                                onClick = { completeExpanded = !completeExpanded },
-                                accentColor = MaterialTheme.colorScheme.tertiary,
-                                icon = Icons.Rounded.DownloadDone
-                            )
-                        }
-                        if (completeExpanded) {
-                            item {
-                                CompletedGrid(
-                                    groups = completeGroups,
-                                    editing = editState.editing,
-                                    selectedIds = editState.selectedIds,
-                                    gridColumns = localSetting.downloadGridColumns,
-                                    onClick = { group ->
-                                        if (editState.editing) {
-                                            downloadViewModel.toggleSelected(group.itemIds)
-                                        } else {
-                                            mainNavController.navigate("downloadComicDetail/${group.id}")
-                                        }
-                                    },
-                                    onLongClick = { group ->
-                                        downloadViewModel.enterEdit(group.itemIds)
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    if (errorCount > 0) {
-                        item {
-                            DownloadSectionHeader(
-                                title = "缓存失败",
-                                count = errorCount,
-                                expanded = errorExpanded,
-                                onClick = { errorExpanded = !errorExpanded },
-                                accentColor = MaterialTheme.colorScheme.error,
-                                icon = Icons.Rounded.ErrorOutline
-                            )
-                        }
-                        if (errorExpanded) {
-                            items(errorGroups, key = { "error_${it.id}" }) { group ->
-                                DownloadRowItem(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    group = group,
-                                    editing = editState.editing,
-                                    selected = editState.selectedIds.containsAll(group.itemIds),
-                                    onClick = {
-                                        if (editState.editing) {
-                                            downloadViewModel.toggleSelected(group.itemIds)
-                                        } else {
-                                            mainNavController.navigate("downloadComicDetail/${group.id}")
-                                        }
-                                    },
-                                    onLongClick = { downloadViewModel.enterEdit(group.itemIds) },
-                                    onCancel = { downloadViewModel.deleteMany(group.itemIds) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DownloadEmptyState() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 120.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.DownloadDone,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.outlineVariant
-        )
-        Text(
-            text = "暂无缓存任务",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = "从漫画详情页点击缓存即可在此查看",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.outline
-        )
-    }
-}
-
-@Composable
-private fun DownloadSectionHeader(
-    title: String,
-    count: Int,
-    expanded: Boolean,
-    onClick: () -> Unit,
-    accentColor: androidx.compose.ui.graphics.Color,
-    icon: androidx.compose.ui.graphics.vector.ImageVector
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = accentColor.copy(alpha = 0.12f),
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(20.dp)
+                        Icons.AutoMirrored.Rounded.MenuBook, null,
+                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp)
                     )
+                    Text("还没有离线漫画", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { nav.popBackStack() }) { Text("返回浏览") }
                 }
             }
-            Text(
-                modifier = Modifier.weight(1f),
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            BadgedBox(
-                badge = {
-                    if (count > 0) {
-                        Badge(containerColor = accentColor.copy(alpha = 0.2f)) {
-                            Text(
-                                text = count.toString(),
-                                color = accentColor,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
+        } else {
+            // One virtualized layout, even for thousands of completed covers.
+            LazyVerticalGrid(
+                columns = adaptiveComicGridCells(setting.downloadGridColumns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (active.isNotEmpty()) {
+                    item(key = "queue", span = { GridItemSpan(maxLineSpan) }) {
+                        DownloadSectionHeader("下载队列", active.size, showActive) { showActive = !showActive }
+                    }
+                    if (showActive) items(active, key = { "queue:" + it.id }, span = { GridItemSpan(maxLineSpan) }) { group ->
+                        DownloadRowItem(
+                            group, edit.editing, edit.selectedIds.containsAll(group.itemIds),
+                            onClick = { open(group) }, onLongClick = { model.enterEdit(group.itemIds) },
+                            onToggle = { model.toggleGroup(group) }, onCancel = { toDelete = group.itemIds }
+                        )
                     }
                 }
-            ) {}
-            Icon(
-                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = if (expanded) "收起" else "展开",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+                if (failed.isNotEmpty()) {
+                    item(key = "errors", span = { GridItemSpan(maxLineSpan) }) {
+                        DownloadSectionHeader("下载失败", failed.size, showFailed) { showFailed = !showFailed }
+                    }
+                    if (showFailed) items(failed, key = { "error:" + it.id }, span = { GridItemSpan(maxLineSpan) }) { group ->
+                        DownloadRowItem(
+                            group, edit.editing, edit.selectedIds.containsAll(group.itemIds),
+                            onClick = { open(group) }, onLongClick = { model.enterEdit(group.itemIds) },
+                            onToggle = { model.toggleGroup(group) }, onCancel = { toDelete = group.itemIds }
+                        )
+                    }
+                }
+                if (complete.isNotEmpty()) {
+                    item(key = "library", span = { GridItemSpan(maxLineSpan) }) {
+                        DownloadSectionHeader("已下载", complete.size, showComplete) { showComplete = !showComplete }
+                    }
+                    if (showComplete) items(complete, key = { "done:" + it.id }) { group ->
+                        DownloadCoverGridItem(
+                            group, edit.editing, edit.selectedIds.containsAll(group.itemIds),
+                            onClick = { open(group) }, onLongClick = { model.enterEdit(group.itemIds) }
+                        )
+                    }
+                }
+            }
         }
+    }
+    if (toDelete.isNotEmpty() || reDownload) {
+        val dismiss = { toDelete = emptySet<Int>(); reDownload = false }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(if (reDownload) "重新下载整部作品？" else "删除 " + toDelete.size + " 章下载？") },
+            text = {
+                Text(if (reDownload) "所选作品的全部本地章节都将清除并重新下载。"
+                else "将移除所选章节的离线文件和下载任务，线上收藏不受影响。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (reDownload) model.redownloadSelected() else model.deleteMany(toDelete) { burst++ }
+                    dismiss()
+                }) {
+                    Text(if (reDownload) "重新下载" else "删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = dismiss) { Text("取消") } }
+        )
     }
 }
 
 @Composable
-private fun CompletedGrid(
-    groups: List<DownloadComicGroup>,
-    editing: Boolean,
-    selectedIds: Set<Int>,
-    gridColumns: Int,
-    onClick: (DownloadComicGroup) -> Unit,
-    onLongClick: (DownloadComicGroup) -> Unit
-) {
-    val configuration = LocalConfiguration.current
-    val columns = if (gridColumns > 0) {
-        gridColumns
-    } else {
-        when {
-            configuration.screenWidthDp >= 600 -> 4
-            configuration.screenWidthDp >= 400 -> 3
-            else -> 2
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        groups.chunked(columns).forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                row.forEach { group ->
-                    DownloadCoverGridItem(
-                        modifier = Modifier.weight(1f),
-                        group = group,
-                        editing = editing,
-                        selected = selectedIds.containsAll(group.itemIds),
-                        onClick = { onClick(group) },
-                        onLongClick = { onLongClick(group) }
-                    )
-                }
-                repeat(columns - row.size) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
-        }
+private fun DownloadSectionHeader(title: String, count: Int, expanded: Boolean, onClick: () -> Unit) {
+    val rotation = animateFloatAsState(if (expanded) 180f else 0f, label = "section")
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(
+            "$count 部", modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Icon(
+            Icons.Rounded.ExpandMore, if (expanded) "收起" else "展开",
+            Modifier.graphicsLayer { rotationZ = rotation.value },
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
 @Composable
 private fun DownloadEditBar(
-    selectedCount: Int,
-    showPauseResume: Boolean,
+    pause: Boolean,
+    resume: Boolean,
     onClose: () -> Unit,
     onDelete: () -> Unit,
     onPause: () -> Unit,
     onStart: () -> Unit,
     onRedownload: () -> Unit
 ) {
-    Surface(
-        tonalElevation = 3.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    Row(
+        Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)
+            .fillMaxWidth().liquidGlass(28.dp).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.Close, contentDescription = "退出编辑")
-                }
-                Text(
-                    modifier = Modifier.weight(1f),
-                    text = "已选择 $selectedCount 项",
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                if (showPauseResume) {
-                    TextButton(onClick = onStart) {
-                        Icon(
-                            Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text("继续")
-                    }
-                    TextButton(onClick = onPause) {
-                        Icon(
-                            Icons.Rounded.Pause,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text("暂停")
-                    }
-                }
-                TextButton(onClick = onRedownload) {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text("重下")
-                }
-                TextButton(onClick = onDelete) {
-                    Icon(
-                        Icons.Rounded.Delete,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
-            }
+        IconButton(modifier = Modifier.jellyPress(), onClick = onClose) { Icon(Icons.Rounded.Close, "取消选择") }
+        if (resume) IconButton(modifier = Modifier.jellyPress(), onClick = onStart) { Icon(Icons.Rounded.PlayArrow, "继续") }
+        if (pause) IconButton(modifier = Modifier.jellyPress(), onClick = onPause) { Icon(Icons.Rounded.Pause, "暂停") }
+        IconButton(modifier = Modifier.jellyPress(), onClick = onRedownload) { Icon(Icons.Rounded.Refresh, "重新下载整部作品") }
+        IconButton(modifier = Modifier.jellyPress(), onClick = onDelete) {
+            Icon(Icons.Rounded.DeleteOutline, "删除下载", tint = MaterialTheme.colorScheme.error)
         }
     }
 }

@@ -21,13 +21,17 @@ class CryptoManager {
         load(null)
     }
 
-    private fun getSecretKey(): SecretKey? {
+    // Startup reads run concurrently. Create at most one AndroidKeyStore handle
+    // and never regenerate it from two first-write calls at the same time.
+    private val secretKey by lazy { openKey() }
+
+    private fun openKey(): SecretKey {
         val existingKey = keyStore.getEntry(keyAlias, null) as? KeyStore.SecretKeyEntry
         if (existingKey != null) {
             return existingKey.secretKey
         }
 
-        return runCatching {
+        return run {
             val keyGenerator = KeyGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_AES,
                 "AndroidKeyStore"
@@ -44,11 +48,11 @@ class CryptoManager {
 
             keyGenerator.init(keySpec)
             keyGenerator.generateKey()
-        }.getOrNull()
+        }
     }
 
     fun encrypt(data: String): String {
-        val key = checkNotNull(getSecretKey()) { "无法初始化应用加密密钥" }
+        val key = secretKey
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val encrypted = cipher.doFinal(data.toByteArray(StandardCharsets.UTF_8))
@@ -69,7 +73,7 @@ class CryptoManager {
 
             val iv = data.copyOfRange(0, GCM_IV_SIZE_BYTES)
             val encryptedBytes = data.copyOfRange(GCM_IV_SIZE_BYTES, data.size)
-            val key = getSecretKey() ?: return@runCatching null
+            val key = secretKey
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             val spec = GCMParameterSpec(128, iv)
             cipher.init(Cipher.DECRYPT_MODE, key, spec)

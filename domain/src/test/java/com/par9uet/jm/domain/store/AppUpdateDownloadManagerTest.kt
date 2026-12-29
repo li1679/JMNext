@@ -2,6 +2,7 @@ package com.par9uet.jm.domain.store
 
 import android.content.Context
 import com.par9uet.jm.core.common.ToastManager
+import com.par9uet.jm.data.repository.nativecore.ApkTransfer
 import com.par9uet.jm.domain.notification.cancelProgressNotification
 import com.par9uet.jm.domain.notification.showUpdateDownloadedNotification
 import io.mockk.every
@@ -16,10 +17,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -50,12 +47,11 @@ class AppUpdateDownloadManagerTest {
             check(releaseNotification.await(5, TimeUnit.SECONDS))
         }
         try {
-            val client = OkHttpClient.Builder().addInterceptor { chain ->
-                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                    .code(200).message("OK")
-                    .body(byteArrayOf(0x50, 0x4b, 0x03, 0x04).toResponseBody()).build()
-            }.build()
-            val manager = AppUpdateDownloadManager(context, scope, ToastManager(), client)
+            val transfer = ApkTransfer { _, temporary, _ ->
+                temporary.writeBytes(byteArrayOf(0x50, 0x4b, 0x03, 0x04))
+                temporary.length()
+            }
+            val manager = AppUpdateDownloadManager(context, scope, ToastManager(), transfer)
             manager.start(AppUpdateDownloadRequest("v1", "app.apk", "https://example.test/apk"))
             check(notifying.await(5, TimeUnit.SECONDS))
             val cancelStarted = CountDownLatch(1)
@@ -87,18 +83,16 @@ class AppUpdateDownloadManagerTest {
         every { cancelProgressNotification(any(), any()) } returns Unit
         every { showUpdateDownloadedNotification(any(), any(), any()) } returns Unit
         try {
-            val client = OkHttpClient.Builder().addInterceptor { chain ->
-                val old = chain.request().url.encodedPath == "/old"
+            val transfer = ApkTransfer { url, temporary, _ ->
+                val old = url.endsWith("/old")
                 if (old) {
                     oldEntered.countDown()
                     check(releaseOld.await(5, TimeUnit.SECONDS))
                 }
-                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                    .code(200).message("OK")
-                    .body(byteArrayOf(0x50, 0x4b, 0x03, 0x04, if (old) 1 else 2).toResponseBody())
-                    .build()
-            }.build()
-            val manager = AppUpdateDownloadManager(context, scope, ToastManager(), client)
+                temporary.writeBytes(byteArrayOf(0x50, 0x4b, 0x03, 0x04, if (old) 1 else 2))
+                temporary.length()
+            }
+            val manager = AppUpdateDownloadManager(context, scope, ToastManager(), transfer)
             manager.start(AppUpdateDownloadRequest("old", "app.apk", "https://example.test/old"))
             check(oldEntered.await(5, TimeUnit.SECONDS))
             manager.start(AppUpdateDownloadRequest("new", "app.apk", "https://example.test/new"))
@@ -109,7 +103,7 @@ class AppUpdateDownloadManagerTest {
             delay(100)
             assertEquals("new", manager.state.value.version)
             assertEquals(2, File(manager.state.value.savedPath).readBytes().last().toInt())
-            assertFalse(File(folder.root, "common/updates").listFiles().orEmpty().any { it.extension == "part" })
+            assertFalse(File(folder.root, "updates").listFiles().orEmpty().any { it.extension == "part" })
             verify(exactly = 1) { showUpdateDownloadedNotification(context, "new", any()) }
             verify(exactly = 0) { showUpdateDownloadedNotification(context, "old", any()) }
         } finally {

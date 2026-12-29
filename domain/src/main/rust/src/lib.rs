@@ -1,4 +1,23 @@
+mod backup;
+mod bridge;
+mod cache;
+mod downloads;
+mod engine;
+mod library;
+mod media;
+mod model;
+mod offline;
+mod reader;
+mod search;
+mod store;
+mod update;
 use std::ptr;
+
+mod failure;
+
+fn message(error: anyhow::Error) -> String {
+    failure::describe(&error).1
+}
 
 struct Rows {
     row_bytes: usize,
@@ -99,9 +118,38 @@ unsafe fn copy_strips<const OPAQUE: bool>(
     }
 }
 
+// Only a private, tightly packed software bitmap can be permuted in place.
+// A B C D [tail] -> D C B A [tail] -> D [tail] C B A. Reserve the
+// remainder before changing any pixel so a declined operation is a no-op.
+fn restore_packed(pixels: &mut [u8], rows: &Rows, seed: usize) -> Option<()> {
+    if rows.stride != rows.row_bytes
+        || pixels.len() != rows.span
+        || !(2..=rows.height).contains(&seed)
+    {
+        return None;
+    }
+    let block = rows.height / seed * rows.row_bytes;
+    let end = block * seed;
+    let mut tail = Vec::new();
+    tail.try_reserve_exact(pixels.len() - end).ok()?;
+    tail.extend_from_slice(&pixels[end..]);
+    let (left, right) = pixels[..end].split_at_mut(seed / 2 * block);
+    for (a, b) in left
+        .chunks_exact_mut(block)
+        .zip(right.rchunks_exact_mut(block))
+    {
+        a.swap_with_slice(b);
+    }
+    if !tail.is_empty() {
+        pixels.copy_within(block..end, block + tail.len());
+        pixels[block..block + tail.len()].copy_from_slice(&tail);
+    }
+    Some(())
+}
+
 #[cfg(target_os = "android")]
 mod android {
-    use super::{copy_strips, Rows};
+    use super::{copy_strips, restore_packed, Rows};
     use std::ffi::c_void;
     use std::mem::ManuallyDrop;
     use std::ptr;
@@ -179,6 +227,41 @@ mod android {
         }
     }
 
+    #[no_mangle]
+    pub extern "system" fn Java_com_par9uet_jm_domain_image_NativeStrips_nativeRestore(
+        env: Env,
+        _receiver: Object,
+        bitmap: Object,
+        seed: i32,
+    ) -> i32 {
+        if bitmap.is_null() || seed <= 1 {
+            return 0;
+        }
+        let Some(rows) = bitmap_rows(env, bitmap) else {
+            return 0;
+        };
+        if rows.stride != rows.row_bytes {
+            return 0;
+        }
+        let Some(lock) = LockedPixels::lock(env, bitmap) else {
+            return 0;
+        };
+        // Kotlin supplies an unpublished, fully decoded mutable ARGB_8888
+        // bitmap. No row padding is exposed and the slice ends before unlock.
+        let restored = !lock.pixels.is_null()
+            && restore_packed(
+                unsafe { std::slice::from_raw_parts_mut(lock.pixels, rows.span) },
+                &rows,
+                seed as usize,
+            )
+            .is_some();
+        if !lock.unlock() {
+            -1
+        } else {
+            i32::from(restored)
+        }
+    }
+
     fn copy_bitmaps(
         env: Env,
         source: Object,
@@ -224,7 +307,23 @@ mod android {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_strips, Rows};
+    use super::{copy_strips, restore_packed, Rows};
+
+    #[test]
+    fn in_place_matches_copy_including_uneven_last_strip() {
+        for height in 2..=65 {
+            let rows = Rows::new(3, height, 12).unwrap();
+            let src: Vec<_> = (0..rows.span).map(|i| i as u8).collect();
+            let mut dst = vec![0; rows.span];
+            for seed in 2..=height {
+                let mut packed = src.clone();
+                unsafe { copy_strips::<false>(src.as_ptr(), &rows, dst.as_mut_ptr(), &rows, seed) }
+                    .unwrap();
+                restore_packed(&mut packed, &rows, seed).unwrap();
+                assert_eq!(packed, dst, "height={height} seed={seed}");
+            }
+        }
+    }
 
     fn assert_rows<const OPAQUE: bool>(
         reference: &[u8],

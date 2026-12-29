@@ -1,273 +1,171 @@
 package com.par9uet.jm.ui.feature.search
 
-import com.par9uet.jm.navigation.LocalMainNavController
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.font.FontWeight
+import com.par9uet.jm.ui.component.rememberClipboard
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.ImageLoader
-import coil.compose.AsyncImage
+import com.par9uet.jm.core.designsystem.liquid.jellyPress
+import com.par9uet.jm.core.designsystem.liquid.lightSweep
 import com.par9uet.jm.core.model.Comic
-import com.par9uet.jm.data.repository.ComicRepository
 import com.par9uet.jm.data.network.model.NetWorkResult
-import com.par9uet.jm.domain.store.RemoteSettingManager
-import com.par9uet.jm.core.common.ToastManager
+import com.par9uet.jm.data.repository.ComicRepository
+import com.par9uet.jm.data.repository.nativecore.NativeCore
+import com.par9uet.jm.navigation.LocalMainNavController
+import com.par9uet.jm.ui.component.ComicCoverImage
 import com.par9uet.jm.ui.component.CommonScaffold
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.par9uet.jm.ui.component.InfoHint
 import org.koin.compose.getKoin
 
-/**
- * 提取编码页面
- *
- * 用户粘贴包含数字的文字（如分享文案），自动提取所有数字拼接为漫画编码，
- * 拉取漫画详情后弹窗展示封面/标题/作者/标签，确认后跳转详情页。
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Manual extraction intentionally joins separated digits; clipboard auto-detection does not. */
 @Composable
-fun ExtractCodeScreen(
-    comicRepository: ComicRepository = getKoin().get(),
-    remoteSettingManager: RemoteSettingManager = getKoin().get(),
-    toastManager: ToastManager = getKoin().get(),
-    imageLoader: ImageLoader = getKoin().get(),
-) {
-    val mainNavController = LocalMainNavController.current
-    val clipboardManager = LocalClipboardManager.current
-    val remoteSetting by remoteSettingManager.remoteSettingState.collectAsStateWithLifecycle()
+fun ExtractCodeScreen(comicRepository: ComicRepository = getKoin().get()) {
+    val nav = LocalMainNavController.current
+    val clipboard = rememberClipboard()
+    val focus = LocalFocusManager.current
+    var text by rememberSaveable { mutableStateOf("") }
+    var requested by rememberSaveable { mutableStateOf<Int?>(null) }
+    var preview by remember { mutableStateOf<Comic?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val id = remember(text) { if (text.isBlank()) null else NativeCore.extractId(text, manual = true) }
+    val loading = requested != null && preview == null
 
-    var inputText by remember { mutableStateOf("") }
-    var extractedCode by remember { mutableStateOf<String?>(null) }
-    var previewComic by remember { mutableStateOf<Comic?>(null) }
-    var loading by remember { mutableStateOf(false) }
-
-    fun extractAndFetch(text: String) {
-        val digits = text.filter { it.isDigit() }
-        if (digits.isBlank()) {
-            toastManager.showAsync("未检测到数字，无法提取编码")
+    fun extract(value: String) {
+        text = value
+        val number = NativeCore.extractId(value, manual = true)
+        if (number != null && number == requested && preview != null) {
+            focus.clearFocus()
             return
         }
-        extractedCode = digits
-        loading = true
-        previewComic = null
+        preview = null
+        error = when {
+            value.isBlank() -> "剪贴板里没有文字"
+            number == null -> "未识别到有效编号"
+            else -> null
+        }
+        requested = number
+        if (number != null) focus.clearFocus()
     }
 
-    // 提取后自动拉取详情
-    LaunchedEffect(extractedCode) {
-        val code = extractedCode ?: return@LaunchedEffect
-        loading = true
-        val result = withContext(Dispatchers.IO) {
-            runCatching { comicRepository.getComicDetail(code.toInt()) }
-                .getOrNull()
-        }
-        when (result) {
-            is NetWorkResult.Success -> {
-                previewComic = result.data
-            }
+    LaunchedEffect(requested) {
+        val code = requested ?: return@LaunchedEffect
+        when (val result = comicRepository.getComicDetail(code)) {
+            is NetWorkResult.Success -> preview = result.data
             is NetWorkResult.Error -> {
-                toastManager.showAsync("获取漫画详情失败：${result.message}")
-                extractedCode = null
-            }
-            null -> {
-                toastManager.showAsync("获取漫画详情异常")
-                extractedCode = null
+                error = result.message
+                requested = null
             }
         }
-        loading = false
     }
-
-    CommonScaffold(title = "提取编码") {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "粘贴包含数字的文字，自动提取所有数字拼成漫画编码",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            OutlinedTextField(
-                value = inputText,
-                onValueChange = { inputText = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(160.dp),
-                placeholder = { Text("例：加里奥在40岁的时候一拳撩到了8个闯入家中的恐怖分子获得了882万的悬赏金") },
-                supportingText = {
-                    Text("提取的数字：${extractedCode ?: "—"}")
-                }
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+    CommonScaffold("提取编号", titleContent = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("提取编号", style = MaterialTheme.typography.titleLarge)
+            InfoHint("按出现顺序合并所有数字。例如 12、3、456 会得到 JM123456。")
+        }
+    }) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().imePadding()
+                    .verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                OutlinedButton(
-                    onClick = {
-                        val clipText = clipboardManager.getText()?.text ?: ""
-                        if (clipText.isNotBlank()) {
-                            inputText = clipText
-                            extractAndFetch(clipText)
-                        } else {
-                            toastManager.showAsync("剪切板为空")
-                        }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        text = it
+                        preview = null
+                        requested = null
+                        error = null
                     },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.ContentPaste, contentDescription = null)
-                    Text("粘贴", modifier = Modifier.padding(start = 4.dp))
-                }
-                Button(
-                    onClick = { extractAndFetch(inputText) },
-                    enabled = inputText.isNotBlank() && !loading,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (loading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Icon(Icons.Default.Search, contentDescription = null)
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4, maxLines = 7,
+                    placeholder = { Text("输入或粘贴文字") },
+                    supportingText = { Text(error ?: id?.let { "JM$it" }.orEmpty()) },
+                    isError = error != null,
+                    shape = MaterialTheme.shapes.large,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = { extract(clipboard.read()) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).jellyPress(),
+                        enabled = !loading,
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, null, Modifier.size(19.dp))
+                        Text("粘贴", Modifier.padding(start = 7.dp))
                     }
-                    Text("提取", modifier = Modifier.padding(start = 4.dp))
+                    Button(
+                        onClick = { extract(text) },
+                        enabled = text.isNotBlank() && !loading,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).jellyPress().lightSweep(loading),
+                    ) {
+                        Icon(Icons.Rounded.Search, null, Modifier.size(19.dp))
+                        Text(if (loading) "查询中" else "提取", Modifier.padding(start = 7.dp))
+                    }
                 }
-            }
-            if (loading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Text(
-                            "正在获取漫画详情...",
-                            modifier = Modifier.padding(top = 8.dp),
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                preview?.let { comic ->
+                    Surface(
+                        onClick = { nav.navigate("comicDetail/${comic.id}") { launchSingleTop = true } },
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().jellyPress(),
+                    ) {
+                        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+                            ComicCoverImage(comic, Modifier.width(92.dp))
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(comic.name, style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                if (comic.authorList.isNotEmpty()) Text(
+                                    comic.authorList.joinToString("、"),
+                                    style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (comic.tagList.isNotEmpty()) Text(
+                                    comic.tagList.take(6).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text("查看详情", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                 }
             }
         }
-    }
-
-    // 详情预览弹窗（左侧封面小窗口 + 右侧信息，适配平板）
-    val comic = previewComic
-    if (comic != null) {
-        AlertDialog(
-            onDismissRequest = {
-                previewComic = null
-                extractedCode = null
-            },
-            title = { Text("找到漫画", fontWeight = FontWeight.Bold) },
-            text = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AsyncImage(
-                        model = "${remoteSetting.imgHost}/media/albums/${comic.id}_3x4.jpg",
-                        imageLoader = imageLoader,
-                        contentDescription = "${comic.name}的封面",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .width(96.dp)
-                            .height(128.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AssistChip(
-                            onClick = {},
-                            label = { Text("JM${comic.id}") }
-                        )
-                        Text(
-                            text = comic.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                        if (comic.authorList.isNotEmpty()) {
-                            Text(
-                                text = "作者：${comic.authorList.joinToString("、")}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                        }
-                        if (comic.tagList.isNotEmpty()) {
-                            Text(
-                                text = "标签：${comic.tagList.take(10).joinToString("、")}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    previewComic = null
-                    extractedCode = null
-                    inputText = ""
-                    mainNavController.navigate("comicDetail/${comic.id}")
-                }) { Text("跳转详情") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    previewComic = null
-                    extractedCode = null
-                }) { Text("取消") }
-            }
-        )
     }
 }

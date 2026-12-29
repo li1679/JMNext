@@ -19,13 +19,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.par9uet.jm.core.model.Comment
 import com.par9uet.jm.domain.store.RemoteSettingManager
+import com.par9uet.jm.data.repository.nativecore.MediaPolicy
+import androidx.compose.runtime.remember
 import org.koin.compose.getKoin
 
 @Composable
@@ -37,12 +37,8 @@ fun Comment(
     action: (@Composable () -> Unit)? = null
 ) {
     val remoteSetting by remoteSettingManager.remoteSettingState.collectAsStateWithLifecycle()
-    val avatarModel = if (comment.avatar.startsWith("http://", ignoreCase = true) ||
-        comment.avatar.startsWith("https://", ignoreCase = true)
-    ) {
-        comment.avatar
-    } else {
-        "${remoteSetting.imgHost}/media/users/${comment.avatar}"
+    val avatarModel = remember(comment.avatar, remoteSetting.imgHost) {
+        MediaPolicy.avatar(comment.avatar, remoteSetting.imgHost)
     }
     Surface(
         modifier = Modifier
@@ -57,8 +53,9 @@ fun Comment(
         ) {
             AsyncImage(
                 model = avatarModel,
+                imageLoader = getKoin().get<coil.ImageLoader>(),
                 contentDescription = "${comment.nickname}的头像",
-                contentScale = ContentScale.FillBounds,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
@@ -78,18 +75,18 @@ fun Comment(
                     }
                 }
                 Text(
-                    text = comment.nickname,
+                    text = comment.nickname.ifBlank { comment.username },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = comment.time,
-                    style = MaterialTheme.typography.labelSmall
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                val content = comment.content.toSafeAnnotatedComment()
                 Text(
-                    text = content,
+                    text = comment.content,
                     style = MaterialTheme.typography.bodyMedium
                 )
                 action?.let {
@@ -114,20 +111,4 @@ private fun Comment.sourceText(): String {
     return listOf(comicText, chapterText)
         .filter { it.isNotBlank() }
         .joinToString(" · ")
-}
-
-private fun String.toSafeAnnotatedComment(): AnnotatedString {
-    if (isBlank()) return AnnotatedString("")
-    return runCatching {
-        AnnotatedString.fromHtml(htmlString = this)
-    }.getOrElse {
-        AnnotatedString(stripHtmlTags())
-    }
-}
-
-private fun String.stripHtmlTags(): String {
-    return replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("</p\\s*>", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("<[^>]+>"), "")
-        .trim()
 }

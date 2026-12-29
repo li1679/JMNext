@@ -2,134 +2,78 @@ package com.par9uet.jm.ui.feature.reader
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.par9uet.jm.core.designsystem.component.DashedHorizontalDivider
-import com.par9uet.jm.core.designsystem.component.DashedVerticalDivider
+import com.par9uet.jm.core.designsystem.liquid.jellyPress
 
 @Composable
-private fun IconText(
-    modifier: Modifier = Modifier,
-    imageVector: ImageVector,
-    text: String,
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally
+internal fun Tip(vertical: Boolean, onDismiss: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.73f))
+            .clickable(onClickLabel = "关闭手势提示", onClick = onDismiss)
+            .drawBehind {
+                val line = Color.White.copy(alpha = 0.42f)
+                for (i in 1..2) {
+                    val x = size.width * i / 3
+                    val y = size.height * i / 3
+                    if (vertical) drawLine(line, Offset(0f, y), Offset(size.width, y))
+                    else drawLine(line, Offset(x, 0f), Offset(x, size.height))
+                }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = imageVector,
-            contentDescription = "",
-            tint = Color.White
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = text,
-            textAlign = TextAlign.Center,
-            color = Color.White
-        )
+        if (vertical) {
+            Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceAround) {
+                Hint(Icons.Rounded.KeyboardArrowUp, "上一页")
+                Hint(Icons.Rounded.Tune, "工具栏")
+                Hint(Icons.Rounded.KeyboardArrowDown, "下一页")
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                Hint(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "上一页")
+                Hint(Icons.Rounded.Tune, "工具栏")
+                Hint(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "下一页")
+            }
+        }
+        Button(
+            modifier = Modifier.align(if (vertical) Alignment.CenterEnd else Alignment.BottomCenter)
+                .navigationBarsPadding().padding(16.dp).jellyPress(),
+            onClick = onDismiss,
+        ) { Text("开始阅读") }
     }
 }
 
 @Composable
-fun Tip(
-    modifier: Modifier = Modifier,
-    readMode: String? = "scroll",
-) {
-    if (readMode == "scroll") {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = .7f))
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() },
-                    onClick = {
-                    }
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceEvenly
-        ) {
-            IconText(
-                imageVector = Icons.Default.ChevronLeft,
-                text = "上一页",
-            )
-            DashedHorizontalDivider(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .fillMaxWidth(.8f)
-            )
-            IconText(
-                imageVector = Icons.Default.Settings,
-                text = "工具栏",
-            )
-            DashedHorizontalDivider(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .fillMaxWidth(.8f)
-            )
-            IconText(
-                imageVector = Icons.Default.ChevronRight,
-                text = "下一页",
-            )
-        }
-    } else {
-        Row(
-            modifier = modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = .7f))
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() },
-                    onClick = {
-                    }
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            IconText(
-                imageVector = Icons.Default.ChevronLeft,
-                text = "上一页",
-            )
-            DashedVerticalDivider(
-                modifier = Modifier
-                    .align(Alignment.CenterVertically)
-                    .fillMaxHeight(.8f)
-            )
-            IconText(
-                imageVector = Icons.Default.Settings,
-                text = "工具栏",
-            )
-            DashedVerticalDivider(
-                modifier = Modifier
-                    .align(Alignment.CenterVertically)
-                    .fillMaxHeight(.8f)
-            )
-            IconText(
-                imageVector = Icons.Default.ChevronRight,
-                text = "下一页",
-            )
-        }
+private fun Hint(image: ImageVector, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(image, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+        Text(label, color = Color.White, style = MaterialTheme.typography.titleSmall)
     }
 }

@@ -23,7 +23,6 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.gson)
-    api(libs.okhttp)
     implementation(libs.koin.androidx.compose)
     testImplementation(libs.junit)
 }

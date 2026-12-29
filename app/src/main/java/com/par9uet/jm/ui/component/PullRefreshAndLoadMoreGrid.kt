@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -21,6 +21,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
@@ -32,101 +33,55 @@ fun <T : Any> PullRefreshAndLoadMoreGrid(
     lazyPagingItems: LazyPagingItems<T>,
     key: ((item: T) -> Any)?,
     columns: GridCells,
-    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(10.dp, Alignment.Top),
-    horizontalArrangement: Arrangement.HorizontalOrVertical = Arrangement.spacedBy(10.dp),
-    contentPadding: PaddingValues = PaddingValues(10.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(16.dp, Alignment.Top),
+    horizontalArrangement: Arrangement.HorizontalOrVertical = Arrangement.spacedBy(12.dp),
+    contentPadding: PaddingValues = PaddingValues(16.dp),
     itemVisible: (item: T) -> Boolean = { true },
     enablePullRefresh: Boolean = true,
     state: LazyGridState = rememberLazyGridState(),
     header: (@Composable () -> Unit)? = null,
-    itemContent: @Composable ((item: T) -> Unit),
+    onRefresh: (() -> Unit)? = null,
+    emptyMessage: String = "暂无内容",
+    skeleton: (@Composable () -> Unit)? = null,
+    itemContent: @Composable (item: T) -> Unit,
 ) {
-    val isRefreshing = lazyPagingItems.loadState.refresh is LoadState.Loading
-    val showInitialLoading = header != null && lazyPagingItems.itemCount == 0 && isRefreshing
-    val gridContent: @Composable () -> Unit = {
+    val refresh = lazyPagingItems.loadState.refresh
+    val append = lazyPagingItems.loadState.append
+    val count = lazyPagingItems.itemCount
+    val refreshAction: () -> Unit = onRefresh ?: lazyPagingItems::refresh
+    val grid: @Composable () -> Unit = {
         LazyVerticalGrid(
             modifier = Modifier.fillMaxSize(),
             columns = columns,
             state = state,
             verticalArrangement = verticalArrangement,
             horizontalArrangement = horizontalArrangement,
-            contentPadding = contentPadding
+            contentPadding = contentPadding,
         ) {
-            if (header != null) {
-                item(key = "grid-header", span = { GridItemSpan(maxLineSpan) }) { header() }
-                if (showInitialLoading) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    }
-                }
-                val refreshError = lazyPagingItems.loadState.refresh as? LoadState.Error
-                if (refreshError != null) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(refreshError.error.message ?: "加载失败", color = MaterialTheme.colorScheme.error)
-                            Button(onClick = { lazyPagingItems.retry() }) { Text("重试") }
-                        }
-                    }
+            if (header != null) item(key = "grid-header", span = { GridItemSpan(maxLineSpan) }) { header() }
+            if (refresh is LoadState.Loading && count == 0) {
+                if (skeleton != null) {
+                    items(12, contentType = { "skeleton" }) { skeleton() }
+                } else item(span = { GridItemSpan(maxLineSpan) }) { GridProgress() }
+            }
+            // Refresh errors must remain visible even on lists without a custom header.
+            if (refresh is LoadState.Error) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    GridMessage(refresh.error.message ?: "加载失败", lazyPagingItems::retry)
                 }
             }
-            items(
-                lazyPagingItems.itemCount,
-                key = key?.let { lazyPagingItems.itemKey(it) },
-            ) { index ->
+            items(count, key = key?.let { lazyPagingItems.itemKey(it) }, contentType = { "content" }) { index ->
                 val item = lazyPagingItems[index]
-                if (item != null && itemVisible(item)) {
-                    itemContent(item)
-                }
+                if (item != null && itemVisible(item)) itemContent(item)
             }
-            when (val appendState = if (isRefreshing) null else lazyPagingItems.loadState.append) {
-                null -> Unit
-                is LoadState.Loading -> {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .padding(16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                        }
-                    }
+            if (refresh is LoadState.NotLoading) when (append) {
+                is LoadState.Loading -> item(span = { GridItemSpan(maxLineSpan) }) { GridProgress() }
+                is LoadState.Error -> item(span = { GridItemSpan(maxLineSpan) }) {
+                    GridMessage(append.error.message ?: "下一页加载失败", lazyPagingItems::retry)
                 }
-
-                is LoadState.Error -> {
+                is LoadState.NotLoading -> if (append.endOfPaginationReached && count == 0) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("\u52a0\u8f7d\u5931\u8d25", color = MaterialTheme.colorScheme.error)
-                            Button(onClick = { lazyPagingItems.retry() }) {
-                                Text("\u91cd\u8bd5")
-                            }
-                        }
-                    }
-                }
-
-                is LoadState.NotLoading -> {
-                    if (appendState.endOfPaginationReached) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "\u6ca1\u6709\u66f4\u591a\u4e86",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        GridMessage(emptyMessage)
                     }
                 }
             }
@@ -134,17 +89,33 @@ fun <T : Any> PullRefreshAndLoadMoreGrid(
     }
     if (enablePullRefresh) {
         PullToRefreshBox(
-            isRefreshing = isRefreshing && !showInitialLoading,
-            onRefresh = {
-                lazyPagingItems.refresh()
-            },
-            modifier = modifier
-        ) {
-            gridContent()
-        }
-    } else {
-        Box(modifier = modifier) {
-            gridContent()
-        }
+            isRefreshing = refresh is LoadState.Loading && count > 0,
+            onRefresh = refreshAction,
+            modifier = modifier,
+        ) { grid() }
+    } else Box(modifier) { grid() }
+}
+
+@Composable
+private fun GridProgress() {
+    Box(Modifier.fillMaxWidth().padding(22.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+    }
+}
+
+@Composable
+private fun GridMessage(message: String, retry: (() -> Unit)? = null) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            message,
+            textAlign = TextAlign.Center,
+            color = if (retry == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (retry != null) Button(onClick = retry) { Text("重试") }
     }
 }

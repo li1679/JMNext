@@ -1,46 +1,109 @@
 package com.par9uet.jm.domain.cache
 
 import android.content.Context
+import android.os.Environment
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.par9uet.jm.core.common.logError
 import com.par9uet.jm.core.common.tryCreateDir
+import com.par9uet.jm.data.repository.nativecore.NativeCore
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 private const val DOWNLOAD_DIR_NAME = "download"
+
+data class CacheSizes(val reader: Long, val pdf: Long, val other: Long, val offline: Long)
+
+/** Call on an I/O dispatcher; only the platform can resolve app storage paths. */
+fun cacheSizes(context: Context): CacheSizes {
+    val result = NativeCore.plan(JsonObject().apply {
+        addProperty("kind", "cache")
+        addProperty("directory", context.cacheDir.absolutePath)
+        add("offline", JsonArray().apply { downloadRoots(context).forEach { add(it) } })
+    })
+    return CacheSizes(result["reader"].asLong, result["pdf"].asLong, result["other"].asLong, result["offline"].asLong)
+}
+
+fun clearTemporary(context: Context, reader: Boolean, pdf: Boolean, other: Boolean) {
+    if (!reader && !pdf && !other) return
+    NativeCore.plan(JsonObject().apply {
+        addProperty("kind", "cache")
+        addProperty("directory", context.cacheDir.absolutePath)
+        add("clear", JsonArray().apply {
+            if (reader) add("reader")
+            if (pdf) add("pdf")
+            if (other) add("other")
+        })
+    })
+}
 
 fun getCommonCacheDir(context: Context) = tryCreateDir(File(context.cacheDir, "common"))
 
 fun getCommonPicDecodeCacheDir(context: Context, comicId: Int) =
     tryCreateDir(File(context.cacheDir, "pic_decode/$comicId"))
 
-/**
- * 离线下载根目录。不可用 cacheDir：系统存储紧张或用户「清除缓存」时会被清空，
- * 而下载内容期望长期保留。优先外部应用专属目录（免权限、卸载自动清理），不可用时回落 filesDir。
- */
-fun getDownloadDir(context: Context): File {
-    val external = context.getExternalFilesDir(DOWNLOAD_DIR_NAME)
-    if (external != null) return tryCreateDir(external)
-    return tryCreateDir(File(context.filesDir, DOWNLOAD_DIR_NAME))
-}
-
-/** 解码缓存的容量上限 */
-private const val PIC_DECODE_CACHE_MAX_BYTES = 512L * 1024 * 1024
-
-/** 按最后访问时间裁剪解码缓存到上限内。内容可随时重新生成，删除安全。 */
-fun trimPicDecodeCache(context: Context) {
-    runCatching {
-        val root = File(context.cacheDir, "pic_decode")
-        if (!root.isDirectory) return
-        val files = root.walkBottomUp().filter { it.isFile }.toList()
-        var total = files.sumOf { it.length() }
-        if (total <= PIC_DECODE_CACHE_MAX_BYTES) return
-        // 最久未访问的先删
-        files.sortedBy { it.lastModified() }.forEach { file ->
-            if (total <= PIC_DECODE_CACHE_MAX_BYTES) return@forEach
-            val size = file.length()
-            if (file.delete()) total -= size
-        }
-        // 清掉因此空掉的漫画子目录
-        root.listFiles()?.forEach { dir ->
-            if (dir.isDirectory && dir.listFiles()?.isEmpty() == true) dir.delete()
+/** The OS, not a path from a backup or a database row, defines the allowed roots. */
+internal fun downloadRoots(context: Context): List<String> = buildList<String> {
+    for (dir in context.getExternalFilesDirs(DOWNLOAD_DIR_NAME)) {
+        if (dir != null && Environment.getExternalStorageState(dir) == Environment.MEDIA_MOUNTED) {
+            add(dir.absolutePath)
         }
     }
+    add(File(context.filesDir, DOWNLOAD_DIR_NAME).absolutePath)
+}.distinct()
+
+fun getDownloadDir(context: Context): File {
+    return tryCreateDir(File(downloadRoots(context).first()))
 }
+
+private suspend fun stage(
+    target: File,
+    write: (FileOutputStream) -> Unit,
+    publish: (File) -> Unit,
+) {
+    val dir = requireNotNull(target.parentFile)
+    check(dir.isDirectory || dir.mkdirs() || dir.isDirectory) { "无法创建目录：" + dir.name }
+    val temp = File.createTempFile("page-", ".tmp", dir)
+    try {
+        FileOutputStream(temp).use(write)
+        currentCoroutineContext().ensureActive()
+        publish(temp)
+    } finally {
+        temp.delete()
+    }
+}
+
+internal suspend fun writeAtomically(target: File, write: (FileOutputStream) -> Unit) {
+    stage(target, write) { temp ->
+        Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+/** A lookup belongs to one decode, never a long-lived UI model. */
+internal class CachedPage(private val file: File) {
+    private var token = access(0L)
+    val hit: File? get() = file.takeIf { token > 0L }
+
+    fun restoredWebp() = CachedPage(File(file.parentFile, file.nameWithoutExtension + ".webp"))
+
+    fun reject() {
+        if (token > 0L) token = access(token)
+    }
+
+    suspend fun write(block: (FileOutputStream) -> Unit) {
+        if (token < 0L) stage(file, block) { temp -> access(token, temp.name) }
+    }
+
+    private fun access(ticket: Long, temporary: String? = null) = try {
+        NativeCore.readerCache(file.absolutePath, ticket, temporary)
+    } catch (e: IllegalStateException) {
+        // The image itself can still be decoded when the cache is unavailable.
+        logError("阅读缓存", e.message ?: "缓存不可用")
+        0L
+    }
+}
+

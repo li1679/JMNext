@@ -19,10 +19,6 @@ data class ExtendedColorScheme(
     val workTag: ColorFamily,
 )
 
-/**
- * 三类标签（内容/角色/作品）统一为中性描边，不再用颜色区分。
- * 保留三个字段是为了不改动调用方。
- */
 fun extendedColorSchemeFor(colorScheme: ColorScheme): ExtendedColorScheme {
     val neutral = ColorFamily(
         color = colorScheme.onSurfaceVariant,
@@ -32,7 +28,7 @@ fun extendedColorSchemeFor(colorScheme: ColorScheme): ExtendedColorScheme {
     )
     return ExtendedColorScheme(
         contentTag = neutral,
-        roleTag = neutral,
-        workTag = neutral,
+        roleTag = ColorFamily(colorScheme.secondary, colorScheme.onSecondary, colorScheme.secondaryContainer, colorScheme.onSecondaryContainer),
+        workTag = ColorFamily(colorScheme.tertiary, colorScheme.onTertiary, colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer),
     )
 }

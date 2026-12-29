@@ -9,4 +9,5 @@ data class PageData<T>(
     val redirectComicId: Int? = null,
     val count: Int? = null,
     val folderList: Map<String, String>? = null,
+    val cursorExpired: Boolean = false,
 )

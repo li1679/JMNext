@@ -5,9 +5,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
-import coil.ImageLoader
 import com.par9uet.jm.domain.cache.getCommonPicDecodeCacheDir
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,13 +53,41 @@ class PageDecodeTest {
     }
 
     @Test
+    fun networkCacheKeepsOriginalBytesAndRestoresOnEveryHit() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "raw-${System.nanoTime()}.png"
+        val dir = getCommonPicDecodeCacheDir(context, -2)
+        val cache = File(dir, "0_${name}_s10.raw")
+        val src = source()
+        val bytes = java.io.ByteArrayOutputStream().use {
+            assertTrue(src.compress(Bitmap.CompressFormat.PNG, 100, it))
+            it.toByteArray()
+        }
+        src.recycle()
+        var requests = 0
+        try {
+            repeat(2) {
+                val page = ComicPicImageState(0, -2, "https://example.invalid/$name?request=$it", 10) {
+                    requests++
+                    bytes
+                }
+                page.decode(context)
+                assertRestored((page.imageResultState as ImageResultState.Success).decodeImageBitmap.asAndroidBitmap())
+                assertArrayEquals(bytes, cache.readBytes())
+            }
+            assertEquals(1, requests)
+        } finally {
+            cache.delete()
+        }
+    }
+
+    @Test
     fun downloadReadsCacheButOnlyReaderCreatesIt() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val original = File.createTempFile("decode-", ".png", context.cacheDir)
         val comicId = -1
-        val cache = File(getCommonPicDecodeCacheDir(context, comicId), "${original.nameWithoutExtension}_s10.webp")
-        val loader = ImageLoader.Builder(context).memoryCache(null).diskCache(null).build()
-        fun state() = ComicPicImageState(0, comicId, original.path, 220980, "0", loader, __aId = 250000)
+        val cache = File(getCommonPicDecodeCacheDir(context, comicId), "0_${original.name}_s10.webp")
+        fun state() = ComicPicImageState(0, comicId, original.path, strips = 10)
         suspend fun decode(writeCache: Boolean): Bitmap {
             val page = state()
             page.decode(context, writeReadingCache = writeCache)
@@ -84,7 +112,6 @@ class PageDecodeTest {
                 cached.recycle()
             }
         } finally {
-            loader.shutdown()
             original.delete()
             cache.delete()
         }

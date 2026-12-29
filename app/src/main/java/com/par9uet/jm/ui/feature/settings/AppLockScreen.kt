@@ -1,6 +1,15 @@
 package com.par9uet.jm.ui.feature.settings
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.geometry.Size
+import com.par9uet.jm.core.designsystem.liquid.*
+import com.par9uet.jm.ui.feature.user.accountLight
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,8 +35,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.BasicAlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +58,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.par9uet.jm.core.model.APP_LOCK_TYPE_PASSWORD
 import com.par9uet.jm.core.model.APP_LOCK_TYPE_PATTERN
 import kotlinx.coroutines.launch
@@ -89,6 +94,7 @@ fun AppLockScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                .accountLight()
                 .statusBarsPadding()
                 .navigationBarsPadding(),
             contentAlignment = Alignment.Center
@@ -104,9 +110,9 @@ fun AppLockScreen(
                     .verticalScroll(rememberScrollState())
             ) {
                 Surface(
-                    modifier = Modifier.size(56.dp),
+                    modifier = Modifier.size(64.dp).liquidGlass(32.dp),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = Color.Transparent,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 ) {
                     Box(
@@ -132,13 +138,13 @@ fun AppLockScreen(
 
                 if (effectiveMode == APP_LOCK_TYPE_PATTERN) {
                     PatternLockInput(
-                        title = "请绘制图案",
+                        title = if (passwordStepDone) "最后一步 · 绘制图案" else "绘制解锁图案",
                         correctPassword = correctPattern,
                         onUnlock = onUnlock
                     )
                 } else {
                     PasswordLockInput(
-                        title = "请输入密码",
+                        title = if (unlockMode == APP_LOCK_UNLOCK_MODE_BOTH) "第一步 · 输入数字密码" else "输入数字密码",
                         correctPassword = correctPassword,
                         passwordLength = passwordLength,
                         onUnlock = {
@@ -174,7 +180,9 @@ fun PasswordLockInput(
     var isError by remember { mutableStateOf(false) }
     val shakeOffset = remember { Animatable(0f) }
 
+    val animateError = LocalMotionPolicy.current.expressive
     fun triggerShake() {
+        if (!animateError) return
         scope.launch {
             shakeOffset.animateTo(0f)
             val values = listOf(-10f, 10f, -8f, 8f, -5f, 5f, 0f)
@@ -219,22 +227,27 @@ fun PasswordLockInput(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = if (isError) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(modifier = Modifier.height(24.dp))
+        if (title.isNotEmpty()) {
+            Text(
+                text = if (isError) "输入有误，请重试" else title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+        }
         Row(
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            modifier = Modifier.offset(x = shakeOffset.value.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (len > 6) 12.dp else 18.dp),
+            modifier = Modifier.graphicsLayer { translationX = shakeOffset.value.dp.toPx() }
         ) {
             repeat(len) { index ->
                 val filled = index < digits.size
+                val scale by animateFloatAsState(
+                    if (filled) 1.18f else .78f, animationSpec = spring(.62f, 650f), label = "digit"
+                )
                 Box(
                     modifier = Modifier
-                        .size(16.dp)
+                        .size(14.dp)
+                        .graphicsLayer { scaleX = scale; scaleY = scale }
                         .clip(CircleShape)
                         .background(
                             if (isError) MaterialTheme.colorScheme.error
@@ -280,7 +293,7 @@ private fun NumericKeypad(
             KeyButton(9, keyColor, contentColor, onDigit)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Spacer(modifier = Modifier.size(68.dp))
+            Spacer(modifier = Modifier.size(58.dp))
             KeyButton(0, keyColor, contentColor, onDigit)
             DeleteButton(keyColor, contentColor, onDelete)
         }
@@ -296,7 +309,8 @@ private fun KeyButton(
 ) {
     Box(
         modifier = Modifier
-            .size(68.dp)
+            .size(58.dp)
+            .jellyPress()
             .clip(CircleShape)
             .background(bgColor)
             .clickable { onDigit(digit) },
@@ -304,7 +318,7 @@ private fun KeyButton(
     ) {
         Text(
             text = digit.toString(),
-            fontSize = 26.sp,
+            style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Medium,
             color = contentColor
         )
@@ -319,7 +333,8 @@ private fun DeleteButton(
 ) {
     Box(
         modifier = Modifier
-            .size(68.dp)
+            .size(58.dp)
+            .jellyPress()
             .clip(CircleShape)
             .background(bgColor)
             .clickable { onDelete() },
@@ -351,13 +366,15 @@ fun PatternLockInput(
     var isError by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val hitRadiusPx = with(density) { 28.dp.toPx() }
-    // 图案锁区域固定为 280dp，提前计算像素尺寸以避免依赖 PointerInputScope.size 类型不一致
-    val gridSizePx = with(density) { 280.dp.toPx() }
-    val gridSize = androidx.compose.ui.geometry.Size(gridSizePx, gridSizePx)
+    // 对话框、横屏可用宽度可能不足 280dp，触摸点和绘制点必须来自同一实际尺寸。
+    var gridSize by remember { mutableStateOf(Size.Zero) }
+    val centers = remember(gridSize) { computeDotCenters(gridSize) }
     val scope = rememberCoroutineScope()
     val shakeOffset = remember { Animatable(0f) }
 
+    val animateError = LocalMotionPolicy.current.expressive
     fun triggerShake() {
+        if (!animateError) return
         scope.launch {
             shakeOffset.animateTo(0f)
             val values = listOf(-10f, 10f, -8f, 8f, -5f, 5f, 0f)
@@ -369,10 +386,10 @@ fun PatternLockInput(
     }
 
     fun tryAddDot(position: Offset) {
-        val dotCenters = computeDotCenters(gridSize)
+        if (gridSize == Size.Zero) return
         for (index in 0 until 9) {
             if (index in selectedDots) continue
-            val center = dotCenters[index]
+            val center = centers[index]
             if (hypot(position.x - center.x, position.y - center.y) <= hitRadiusPx) {
                 selectedDots.add(index)
                 break
@@ -382,8 +399,8 @@ fun PatternLockInput(
 
     fun complete() {
         val pattern = selectedDots.joinToString("")
-        if (pattern.isBlank()) return
         currentTouch = null
+        if (pattern.isBlank()) return
         if (onInputComplete != null) {
             onInputComplete(pattern)
             selectedDots.clear()
@@ -403,18 +420,20 @@ fun PatternLockInput(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = if (isError) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(modifier = Modifier.height(24.dp))
+        if (title.isNotEmpty()) {
+            Text(
+                text = if (isError) "输入有误，请重试" else title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+        }
         Box(
             modifier = Modifier
-                .size(280.dp)
-                .offset(x = shakeOffset.value.dp)
-                .pointerInput(Unit) {
+                .widthIn(max = 280.dp).fillMaxWidth().aspectRatio(1f)
+                .onSizeChanged { gridSize = Size(it.width.toFloat(), it.height.toFloat()) }
+                .graphicsLayer { translationX = shakeOffset.value.dp.toPx() }
+                .pointerInput(gridSize, title) {
                     detectDragGestures(
                         onDragStart = { offset ->
                             isError = false
@@ -438,7 +457,8 @@ fun PatternLockInput(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawPattern(
-                    selectedDots = selectedDots.toList(),
+                    centers = centers,
+                    selectedDots = selectedDots,
                     currentTouch = currentTouch,
                     isError = isError,
                     accent = patternAccent,
@@ -465,6 +485,7 @@ private fun computeDotCenters(size: androidx.compose.ui.geometry.Size): List<Off
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPattern(
+    centers: List<Offset>,
     selectedDots: List<Int>,
     currentTouch: Offset?,
     isError: Boolean,
@@ -472,7 +493,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPattern(
     errorColor: Color,
     dotEmptyColor: Color
 ) {
-    val centers = computeDotCenters(size)
+    if (size == Size.Zero || centers.last() == Offset.Zero) return
     val lineColor = if (isError) errorColor else accent
     val dotFillColor = if (isError) errorColor else accent
 
@@ -484,7 +505,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPattern(
                 color = lineColor,
                 start = start,
                 end = end,
-                strokeWidth = 8f
+                cap = StrokeCap.Round,
+                strokeWidth = 3.5.dp.toPx()
             )
         }
         // 从最后一个点到当前触摸位置的引导线
@@ -494,7 +516,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPattern(
                 color = lineColor.copy(alpha = 0.5f),
                 start = last,
                 end = touch,
-                strokeWidth = 8f
+                cap = StrokeCap.Round,
+                strokeWidth = 3.5.dp.toPx()
             )
         }
     }
@@ -505,19 +528,19 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPattern(
         if (selected) {
             drawCircle(
                 color = dotFillColor,
-                radius = 18f,
+                radius = 8.dp.toPx(),
                 center = center
             )
             drawCircle(
-                color = dotFillColor,
-                radius = 9f,
+                color = dotFillColor.copy(alpha = .3f),
+                radius = 15.dp.toPx(),
                 center = center,
-                style = Stroke(width = 6f)
+                style = Stroke(width = 1.5.dp.toPx())
             )
         } else {
             drawCircle(
                 color = dotEmptyColor,
-                radius = 9f,
+                radius = 4.dp.toPx(),
                 center = center
             )
         }
@@ -547,13 +570,7 @@ fun SetAppLockPasswordDialog(
     }
 
     BasicAlertDialog(onDismissRequest = onDismiss) {
-        Card(
-            modifier = Modifier.widthIn(max = 400.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            ),
-            shape = MaterialTheme.shapes.extraLarge
-        ) {
+        Box(Modifier.widthIn(max = 400.dp).liquidGlass(26.dp)) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

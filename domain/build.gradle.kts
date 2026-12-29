@@ -16,19 +16,19 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
-val nativeStripsEnabled = providers.gradleProperty("jmNativeStrips")
-    .map { it.toBooleanStrict() }.getOrElse(false)
 val domainMinSdk = 26
+val phoneAbi = providers.gradleProperty("jm.phoneAbi").get()
 
 android {
     namespace = "com.par9uet.jm.domain"
     compileSdk = 36
     defaultConfig {
         minSdk = domainMinSdk
+        ndk { abiFilters += phoneAbi }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
     }
-    if (nativeStripsEnabled) ndkVersion = "28.2.13676358"
+    ndkVersion = "28.2.13676358"
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -36,26 +36,27 @@ android {
     }
 }
 
-if (nativeStripsEnabled) {
-    androidComponents {
-        val selectedNdk = sdkComponents.ndkDirectory
-        val compileNativeStrips = tasks.register<CompileNativeStrips>("compileNativeStrips") {
-            crateDirectory.set(layout.projectDirectory.dir("src/main/rust"))
-            cargoTargetDirectory.set(layout.buildDirectory.dir("nativeStrips/cargo"))
-            jniLibsDirectory.set(layout.buildDirectory.dir("generated/nativeStrips/jniLibs"))
-            ndkDirectory.set(selectedNdk)
-            minApi = domainMinSdk
-        }
-        onVariants { variant ->
-            checkNotNull(variant.sources.jniLibs).addGeneratedSourceDirectory(
-                compileNativeStrips, CompileNativeStrips::jniLibsDirectory
-            )
-        }
+androidComponents {
+    val selectedNdk = sdkComponents.ndkDirectory
+    val offlineBuild = gradle.startParameter.isOffline
+    val compileNativeCore = tasks.register<CompileNativeCore>("compileNativeCore") {
+        crateDirectory.set(layout.projectDirectory.dir("src/main/rust"))
+        cargoTargetDirectory.set(layout.buildDirectory.dir("nativeCore/cargo"))
+        jniLibsDirectory.set(layout.buildDirectory.dir("generated/nativeCore/jniLibs"))
+        ndkDirectory.set(selectedNdk)
+        minApi = domainMinSdk
+        abi = phoneAbi
+        offline = offlineBuild
+    }
+    onVariants { variant ->
+        checkNotNull(variant.sources.jniLibs).addGeneratedSourceDirectory(
+            compileNativeCore, CompileNativeCore::jniLibsDirectory
+        )
     }
 }
 
 @DisableCachingByDefault(because = "Uses the locally installed Rust and Android NDK toolchains")
-abstract class CompileNativeStrips @Inject constructor(
+abstract class CompileNativeCore @Inject constructor(
     private val execOperations: ExecOperations,
     private val fileSystemOperations: FileSystemOperations,
 ) : DefaultTask() {
@@ -75,6 +76,12 @@ abstract class CompileNativeStrips @Inject constructor(
     @get:Input
     var minApi: Int = 0
 
+    @get:Input
+    lateinit var abi: String
+
+    @get:Internal
+    var offline: Boolean = false
+
     init {
         // Cargo checks its own toolchain and reuses outputs in cargoTargetDirectory.
         outputs.upToDateWhen { false }
@@ -82,7 +89,6 @@ abstract class CompileNativeStrips @Inject constructor(
 
     @TaskAction
     fun compile() {
-        val abis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
         val output = jniLibsDirectory.get().asFile
         fileSystemOperations.delete { delete(output) }
         execOperations.exec {
@@ -91,14 +97,13 @@ abstract class CompileNativeStrips @Inject constructor(
             environment("CARGO_TARGET_DIR", cargoTargetDirectory.get().asFile.absolutePath)
             commandLine(buildList {
                 addAll(listOf("cargo", "ndk", "--platform", minApi.toString(), "-o", output.absolutePath))
-                for (abi in abis) addAll(listOf("-t", abi))
-                addAll(listOf("build", "--release", "--locked", "--offline"))
+                addAll(listOf("-t", abi))
+                addAll(listOf("build", "--release", "--locked"))
+                if (offline) add("--offline")
             })
         }
-        for (abi in abis) {
-            val library = output.resolve("$abi/libjm_native_strips.so")
-            check(library.isFile && library.length() > 0) { "Missing native strips library for $abi: $library" }
-        }
+        val library = output.resolve("$abi/libjm_core.so")
+        check(library.isFile && library.length() > 0) { "Missing Rust core for $abi: $library" }
     }
 }
 
@@ -112,14 +117,17 @@ dependencies {
     api(project(":core:common"))
     api(project(":data:repository"))
     api(project(":data:storage"))
-    implementation(project(":data:network"))
-    implementation(project(":data:database"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.gson)
-    implementation(libs.okhttp)
+    implementation(libs.okio)
     api(libs.androidx.work.runtime.ktx)
+    // The scheduler still uses Room internally. Keep its previous runtime
+    // version without adding Room, KSP or a second writer to the download DB.
+    constraints {
+        api(libs.androidx.room.runtime)
+    }
     api(libs.coil.compose)
     api(libs.paging3.runtime)
     implementation(libs.koin.androidx.compose)

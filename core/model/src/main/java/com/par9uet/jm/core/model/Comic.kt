@@ -24,6 +24,7 @@ data class Comic(
     val subCategoryId: String? = null,
     val subCategoryName: String? = null,
     val updatedAt: Int? = null,
+    val historyId: Int = id,
 ) {
     companion object {
         fun create(

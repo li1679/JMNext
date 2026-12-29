@@ -1,171 +1,39 @@
 package com.par9uet.jm.ui.feature.detail
 
-import com.par9uet.jm.navigation.LocalMainNavController
-
 import android.net.Uri
-import android.os.Build
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.RemoveRedEye
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.ImageLoader
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavController
+import com.par9uet.jm.core.designsystem.liquid.*
 import com.par9uet.jm.core.model.Comic
-import com.par9uet.jm.data.storage.ComicReadHistory
+import com.par9uet.jm.data.network.model.NetWorkResult
+import com.par9uet.jm.data.repository.UserRepository
 import com.par9uet.jm.domain.store.DownloadManager
 import com.par9uet.jm.domain.store.ReadHistoryManager
-import com.par9uet.jm.domain.store.RemoteSettingManager
 import com.par9uet.jm.domain.store.UserManager
+import com.par9uet.jm.navigation.LocalMainNavController
 import com.par9uet.jm.ui.component.ChapterMultiSelectDialog
-import com.par9uet.jm.ui.component.ComicContentTag
-import com.par9uet.jm.ui.component.ComicCoverImage
-import com.par9uet.jm.ui.component.ComicRoleTag
-import com.par9uet.jm.ui.component.ComicWorkTag
-import com.par9uet.jm.ui.feature.detail.ComicDetailViewModel
-import com.par9uet.jm.core.designsystem.util.shimmer
+import com.par9uet.jm.ui.feature.user.UserViewModel
+import kotlinx.coroutines.launch
 import org.koin.compose.getKoin
 import org.koin.compose.viewmodel.koinActivityViewModel
-
-/** 头图里小封面的宽度 */
-internal val HEADER_COVER_WIDTH = 112.dp
-
-/** 简介收起时显示的行数 */
-internal const val DESCRIPTION_COLLAPSED_LINES = 4
-
-/**
- * 大数字用中文习惯的「万」缩写。
- * 浏览量动辄五六位，原样铺开会把标题挤掉，也不好扫读。
- */
-internal fun formatCount(value: Int): String = when {
-    value >= 10_000 -> {
-        val wan = value / 10_000
-        val decimal = (value % 10_000) / 1_000
-        if (decimal == 0) "${wan}万" else "$wan.${decimal}万"
-    }
-
-    else -> value.toString()
-}
-
-/**
- * 头图背景的模糊处理。
- *
- * [Modifier.blur] 只在 API 31+ 生效，而本项目 minSdk 是 23。真正让低版本
- * 也有效果的是「把封面按 32px 请求再拉满」——放大本身就产生柔和色块，
- * 而且解码的是一张极小的图，内存代价几乎为零。31+ 再叠一层真模糊让边缘更顺。
- */
-internal fun Modifier.backdropBlur(): Modifier =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) this.blur(24.dp) else this
-
-@Composable
-internal fun ComicStat(
-    icon: ImageVector,
-    label: String,
-    value: Int,
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // 用 Box 而非 Chip 类组件：这里只是装饰，不应带有点击语义与无障碍角色
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Column {
-            // 数值是主要信息，字号与字重都应高于标签
-            Text(
-                text = formatCount(value),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -176,375 +44,375 @@ fun ComicDetailScreen(
     downloadManager: DownloadManager = getKoin().get(),
     userManager: UserManager = getKoin().get(),
 ) {
-    val mainNavController = LocalMainNavController.current
-    val comicDetailState by comicDetailViewModel.comicDetailState.collectAsStateWithLifecycle()
-    val readHistory by readHistoryManager.readHistoryState.collectAsStateWithLifecycle()
-    val isLogin by userManager.isLoginState.collectAsStateWithLifecycle()
-    var showDownloadChapterDialog by remember { mutableStateOf(false) }
-    var selectedChapterIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
-
-    fun requireLogin(action: () -> Unit) {
-        if (isLogin) action() else mainNavController.navigate("login")
+    val nav = LocalMainNavController.current
+    val scope = rememberCoroutineScope()
+    var opening by remember(id) { mutableStateOf(false) }
+    val detail by comicDetailViewModel.comicDetailState.collectAsStateWithLifecycle()
+    val pending by comicDetailViewModel.pending.collectAsStateWithLifecycle()
+    val account by userManager.userState.collectAsStateWithLifecycle()
+    val uid = account.data?.id ?: 0
+    val visible = comicDetailViewModel.isShowing(id, uid)
+    val comic = detail.data.takeIf { visible }
+    val album = comic?.historyId ?: 0
+    val chapterIds = remember(comic?.comicChapterList) { comic?.comicChapterList.orEmpty().map { it.id } }
+    val reading by remember(album, chapterIds) { readHistoryManager.observeTarget(album, chapterIds) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val source = remember(id) { CoverLaunch.consume(id) }
+    val cover = comic ?: remember(id) { Comic.create(id, "", emptyList()) }
+    val currentId = reading?.takeIf { it.resumed }?.chapter
+    val downloaded by remember(cover.id) { comicDetailViewModel.downloadedChapters(cover.id) }
+        .collectAsStateWithLifecycle(initialValue = emptySet())
+    // 部分缓存时仍保留作品的完整章节序列，避免下一话直接跳过未下载的章节。
+    val complete = remember(comic, downloaded) {
+        comic != null && comic.comicChapterList.all { it.id in downloaded }
     }
+    var chooseChapters by remember(id) { mutableStateOf<Set<Int>?>(null) }
+    var choosingFolder by remember(id, uid) { mutableStateOf(false) }
+    var footerHeight by remember { mutableIntStateOf(0) }
+    val barInset = with(LocalDensity.current) { footerHeight.toDp() }
+    val favoriteKey = "collect:${cover.id}"
+    val likeKey = "like:${cover.id}"
+    val busy = favoriteKey in pending || likeKey in pending
 
-    fun searchTag(tag: String) {
-        mainNavController.navigate("comicSearchResult/${Uri.encode(tag)}")
+    fun loginOr(action: () -> Unit) {
+        if (uid == 0) nav.navigate("login") { launchSingleTop = true } else action()
     }
-
-    LaunchedEffect(id) {
-        if (comicDetailState.data?.id != id) {
-            comicDetailViewModel.getComicDetail(id)
+    fun search(tag: String) { nav.navigate("comicSearchResult/${Uri.encode(tag)}") }
+    fun read(chapterId: Int) {
+        nav.navigate(if (complete && chapterId in downloaded) "localComicRead/$chapterId" else "comicRead/$chapterId") {
+            launchSingleTop = true
         }
     }
+    fun chapters() {
+        nav.navigate("comicChapter/${cover.id}?currentChapterId=${currentId ?: -1}") { launchSingleTop = true }
+    }
 
-    // Error state: no data and error occurred
-    if (comicDetailState.isError && comicDetailState.data == null) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
-                    navigationIcon = {
-                        IconButton(onClick = { mainNavController.popBackStack() }) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "返回"
-                            )
-                        }
-                    },
-                    title = {}
-                )
+    fun resume() {
+        if (comic == null || opening) return
+        opening = true
+        val route = nav.currentBackStackEntry
+        scope.launch {
+            try {
+                val target = readHistoryManager.target(album, chapterIds) ?: return@launch
+                if (route !== nav.currentBackStackEntry || !comicDetailViewModel.isShowing(id, uid)) return@launch
+                read(target.chapter)
+            } finally {
+                opening = false
             }
-        ) { innerPadding ->
-            ComicDetailErrorPage(
-                errorMessage = comicDetailState.errorMsg,
-                onRetry = { comicDetailViewModel.getComicDetail(id) },
-                onBack = { mainNavController.popBackStack() },
-                modifier = Modifier.padding(innerPadding)
-            )
         }
-        return
     }
 
-    if (comicDetailState.isLoading && comicDetailState.data == null) {
-        ComicDetailSkeleton()
-        return
+    LaunchedEffect(id, uid) { comicDetailViewModel.open(id) }
+    DisposableEffect(nav, id) {
+        val previous = nav.previousBackStackEntry
+        val listener = NavController.OnDestinationChangedListener { controller, _, _ ->
+            if (previous != null && controller.currentBackStackEntry === previous) CoverLaunch.leave(id)
+        }
+        nav.addOnDestinationChangedListener(listener)
+        onDispose { nav.removeOnDestinationChangedListener(listener) }
     }
-
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         topBar = {
-            val comicTitle = comicDetailState.data?.name ?: ""
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
-                ),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = { Text("作品详情", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = { mainNavController.popBackStack() }) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回"
-                        )
+                    IconButton(onClick = { nav.popBackStack() }, modifier = Modifier.jellyPress()) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
                     }
                 },
-                title = {
-                    Text(
-                        text = comicTitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                scrollBehavior = scrollBehavior
-            )
-        },
-        bottomBar = {
-            val comic = comicDetailState.data ?: return@Scaffold
-            ComicDetailBottomBar(
-                comic = comic,
-                readHistoryManager = readHistoryManager,
-                readHistory = readHistory,
-                onLike = {
-                    requireLogin {
-                        if (!comic.isLike) comicDetailViewModel.likeComic(comic.id)
-                    }
-                },
-                onCollect = {
-                    requireLogin {
-                        if (comic.isCollect) {
-                            comicDetailViewModel.unCollect(comic.id)
-                        } else {
-                            comicDetailViewModel.refreshFolderList()
-                            comicDetailViewModel.showFolderPicker()
+                actions = {
+                    if (comic != null && (comic.comicChapterList.size > 1 || (comic.seriesId.toIntOrNull() ?: 0) > 0)) {
+                        key(uid, comic.id) {
+                            TrackingAction(comic.id, uid, comicDetailViewModel, "track:${comic.id}" in pending)
                         }
                     }
-                },
-                onDownload = {
-                    if (comic.comicChapterList.isEmpty()) {
-                        downloadManager.downloadComic(comic)
-                    } else {
-                        selectedChapterIds = comic.comicChapterList.map { it.id }.toSet()
-                        showDownloadChapterDialog = true
-                    }
-                },
-                onRead = { targetId -> mainNavController.navigate("comicRead/$targetId") },
-                onChapters = {
-                    val currentChapterId = readHistoryManager.lastReadChapterId(comic, readHistory) ?: -1
-                    mainNavController.navigate("comicChapter/${comic.id}?currentChapterId=$currentChapterId")
                 }
             )
         }
-    ) { innerPadding ->
-        val comic = comicDetailState.data ?: return@Scaffold
-
-        if (showDownloadChapterDialog) {
-            ChapterMultiSelectDialog(
-                title = "选择缓存章节",
-                chapters = comic.comicChapterList,
-                selectedChapterIds = selectedChapterIds,
-                onSelectedChange = { selectedChapterIds = it },
-                onDismiss = { showDownloadChapterDialog = false },
-                confirmText = "开始缓存",
-                onConfirm = {
-                    val selectedChapters = comic.comicChapterList.filter { it.id in selectedChapterIds }
-                    downloadManager.downloadChapters(comic, selectedChapters)
-                    showDownloadChapterDialog = false
-                }
-            )
-        }
-
-        val openComments = { mainNavController.navigate("comment/${comic.id}") }
-
-        PullToRefreshBox(
-            isRefreshing = comicDetailState.isLoading,
-            state = rememberPullToRefreshState(),
-            onRefresh = { comicDetailViewModel.getComicDetail(id) },
-            modifier = Modifier
-                .padding(innerPadding)
-                .fillMaxSize()
-        ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val isTabletLayout = maxWidth >= 700.dp
-                if (isTabletLayout) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp)
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (visible && comic == null && detail.isError) {
+                ComicDetailErrorPage(detail.errorMsg) { comicDetailViewModel.getComicDetail(id) }
+                return@Box
+            }
+            LiquidBackdrop(
+                content = {
+                    PullToRefreshBox(
+                        isRefreshing = detail.isLoading && comic != null,
+                        onRefresh = {
+                            if (!busy && !detail.isLoading) comicDetailViewModel.getComicDetail(id)
+                        },
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        ComicCoverImage(
-                            comic = comic,
-                            modifier = Modifier
-                                .widthIn(max = 320.dp)
-                                .weight(0.42f),
-                            showIdChip = true
-                        )
-                        // 用 LazyColumn 而非 verticalScroll：标签 chip 与长内容
-                        // 不应在首屏一次性全部组合
-                        LazyColumn(
-                            modifier = Modifier.weight(0.58f),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            contentPadding = PaddingValues(bottom = 16.dp)
-                        ) {
-                            item {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val wide = maxWidth >= 700.dp
+                            Row(Modifier.fillMaxSize()) {
+                                if (wide) {
+                                    Box(
+                                        modifier = Modifier.weight(.4f).padding(start = 22.dp, top = 16.dp, bottom = barInset + 8.dp),
+                                        contentAlignment = Alignment.TopCenter
+                                    ) {
+                                        DetailCover(
+                                            cover, source, Modifier.widthIn(max = 320.dp).fillMaxWidth()
+                                        )
+                                    }
+                                }
+                                LazyColumn(
+                                    modifier = if (wide) Modifier.weight(.6f) else Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(bottom = barInset + 22.dp)
                                 ) {
-                                    Text(
-                                        text = comic.name,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        comic.authorList.forEach {
-                                            key(it) {
-                                                Text(
-                                                    modifier = Modifier.clickable { searchTag(it) },
-                                                    text = it,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    style = MaterialTheme.typography.bodyMedium
-                                                )
-                                            }
+                                    item(key = "cover:$id") {
+                                        if (!wide) {
+                                            ComicDetailHeader(cover, comic == null, source, ::search)
+                                        } else if (comic != null) {
+                                            Column(
+                                                Modifier.fillMaxWidth().padding(20.dp),
+                                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) { DetailInformation(comic, ::search) }
                                         }
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                                        ComicStat(Icons.Default.Favorite, "喜欢", comic.likeCount)
-                                        ComicStat(Icons.Default.RemoveRedEye, "浏览", comic.readCount)
+                                    if (comic != null && detail.isError) item {
+                                        Text(
+                                            detail.errorMsg ?: "刷新失败",
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    item(key = "sections:$id") {
+                                        if (comic == null) ComicDetailSkeleton()
+                                        else ComicDetailSections(
+                                            comic, currentId, downloaded, ::read, ::chapters,
+                                            onComments = { nav.navigate("comment/${comic.id}") { launchSingleTop = true } }
+                                        )
                                     }
                                 }
                             }
-                            item {
-                                ComicDetailSections(comic, ::searchTag, openComments)
-                            }
                         }
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp)
-                    ) {
-                        item {
-                            ComicDetailHeader(comic = comic, onAuthorClick = ::searchTag)
+                },
+                overlay = {
+                    if (comic != null) {
+                        val target = currentId ?: comic.comicChapterList.firstOrNull()?.id ?: comic.id
+                        Box(
+                            modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { footerHeight = it.height }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            DetailActions(
+                                comic, currentId, complete && downloaded.contains(target),
+                                canLike = !detail.isLoading && likeKey !in pending,
+                                canCollect = !detail.isLoading && favoriteKey !in pending,
+                                onLike = { loginOr { comicDetailViewModel.likeComic(comic.id) } },
+                                onCollect = {
+                                    loginOr {
+                                        if (comic.isCollect) comicDetailViewModel.unCollect(comic.id)
+                                        else choosingFolder = true
+                                    }
+                                },
+                                onDownload = {
+                                    if (comic.comicChapterList.isEmpty()) downloadManager.downloadComic(comic)
+                                    else chooseChapters = comic.comicChapterList.map { it.id }.toSet() - downloaded
+                                },
+                                onRead = ::resume, onChapters = ::chapters
+                            )
                         }
-                        item {
-                            ComicDetailSections(comic, ::searchTag, openComments)
+                    }
+                }
+            )
+        }
+    }
+    if (comic != null) {
+        chooseChapters?.let { selection ->
+            ChapterMultiSelectDialog(
+                title = "选择缓存章节", chapters = comic.comicChapterList,
+                selectedChapterIds = selection, onSelectedChange = { chooseChapters = it },
+                onDismiss = { chooseChapters = null },
+                confirmText = "开始缓存",
+                onConfirm = {
+                    downloadManager.downloadChapters(comic, comic.comicChapterList.filter { it.id in selection })
+                    chooseChapters = null
+                }
+            )
+        }
+        if (choosingFolder && uid > 0) {
+            FolderPickerSheet(
+                onSelect = { folder, title ->
+                    choosingFolder = false
+                    comicDetailViewModel.collectWithFolder(comic.id, folder, title)
+                },
+                close = { choosingFolder = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackingAction(id: Int, uid: Int, model: ComicDetailViewModel, busy: Boolean) {
+    val nav = LocalMainNavController.current
+    val users = getKoin().get<UserRepository>()
+    var tracked by remember { mutableStateOf<Boolean?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(id, attempt) {
+        if (uid <= 0) return@LaunchedEffect
+        failure = null
+        when (val check = users.isTracked(uid, id)) {
+            is NetWorkResult.Success -> tracked = check.data
+            is NetWorkResult.Error -> failure = check.message
+        }
+    }
+    FilledTonalButton(
+        onClick = {
+            when {
+                uid == 0 -> nav.navigate("login") { launchSingleTop = true }
+                failure != null -> attempt++
+                tracked != null -> model.toggleTracking(id) { result ->
+                    when (result) {
+                        is NetWorkResult.Success -> tracked = result.data
+                        is NetWorkResult.Error -> {
+                            tracked = null
+                            failure = result.message
                         }
                     }
                 }
             }
+        },
+        modifier = Modifier.padding(end = 12.dp).jellyPress().lightSweep(busy),
+        enabled = !busy && (uid == 0 || tracked != null || failure != null),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        val text = when {
+            failure != null -> "重试追更状态"
+            tracked == true -> "已追更"
+            else -> "追更"
         }
-
-        // 收藏夹选择弹窗
-        val showFolderPicker by comicDetailViewModel.showFolderPicker.collectAsStateWithLifecycle()
-        val folderList by comicDetailViewModel.folderList.collectAsStateWithLifecycle()
-        if (showFolderPicker) {
-            FolderPickerSheet(
-                comicId = comic.id,
-                folderList = folderList,
-                onSelect = { folderId -> comicDetailViewModel.collectWithFolder(comic.id, folderId) },
-                onDismiss = { comicDetailViewModel.hideFolderPicker() }
-            )
-        }
+        Icon(if (tracked == true) Icons.Rounded.Check else Icons.Rounded.Add, null, Modifier.size(17.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(text)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FolderPickerSheet(
-    comicId: Int,
-    folderList: Map<String, String>,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
+    onSelect: (String, String) -> Unit,
+    close: () -> Unit,
+    model: UserViewModel = koinActivityViewModel()
 ) {
-    val sheetState = rememberModalBottomSheetState()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
-        Text(
-            text = "选择收藏夹",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-        )
-        HorizontalDivider()
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.6f)
-        ) {
-            // "0"（全部）排第一，其余按原序
-            val sortedFolders = linkedMapOf<String, String>().apply {
-                folderList["0"]?.let { put("0", it) }
-                folderList.filterKeys { it != "0" }.forEach { (id, name) -> put(id, name) }
-                if (containsKey("0").not() && folderList.isNotEmpty()) {
-                    put("0", "全部")
+    val folders by model.folderList.collectAsStateWithLifecycle()
+    var create by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { model.ensureCollectMeta() }
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("收藏到", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { create = true }) {
+                    Icon(Icons.Rounded.CreateNewFolder, null, Modifier.size(19.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("新建")
                 }
             }
-            items(sortedFolders.size) { index ->
-                val entry = sortedFolders.entries.elementAt(index)
-                ListItem(
-                    headlineContent = { Text(entry.value) },
-                    modifier = Modifier.clickable { onSelect(entry.key) }
-                )
-                if (index < sortedFolders.size - 1) {
-                    HorizontalDivider()
+            LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), contentPadding = PaddingValues(vertical = 14.dp)) {
+                val choices = listOf("0" to "默认收藏") + folders.filterKeys { it != "0" }.toList()
+                items(choices, key = { it.first }) { (fid, title) ->
+                    ListItem(
+                        modifier = Modifier.clickable { onSelect(fid, title) },
+                        leadingContent = { Icon(if (fid == "0") Icons.Rounded.Bookmarks else Icons.Rounded.Folder, null) },
+                        headlineContent = { Text(title) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                    )
                 }
             }
         }
     }
+    if (create) {
+        AlertDialog(
+            onDismissRequest = { create = false }, title = { Text("新建收藏夹") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("收藏夹名称") }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank(), onClick = {
+                    model.createFolder(name.trim())
+                    create = false
+                    name = ""
+                }) { Text("创建") }
+            },
+            dismissButton = { TextButton(onClick = { create = false }) { Text("取消") } }
+        )
+    }
 }
 
 @Composable
-private fun ComicDetailBottomBar(
+private fun DetailActions(
     comic: Comic,
-    readHistoryManager: ReadHistoryManager,
-    readHistory: Map<Int, ComicReadHistory>,
+    lastId: Int?,
+    offline: Boolean,
+    canLike: Boolean,
+    canCollect: Boolean,
     onLike: () -> Unit,
     onCollect: () -> Unit,
     onDownload: () -> Unit,
-    onRead: (Int) -> Unit,
+    onRead: () -> Unit,
     onChapters: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        tonalElevation = 3.dp,
-        shadowElevation = 3.dp,
-        color = MaterialTheme.colorScheme.surfaceContainer
-    ) {
-        val lastReadChapterId = readHistoryManager.lastReadChapterId(comic, readHistory)
-        val readLabel = if (lastReadChapterId != null) "继续阅读" else "开始阅读"
-        // 图标与主操作分两行。
-        // 原先四个图标按钮与「章节」「开始阅读」挤在同一行，窄屏或放大字体时
-        // 主按钮拿不到足够宽度，四个字会断成两行。分行后无论屏宽都能完整显示，
-        // 主操作也拿到了整行的视觉权重。
-        Column(
-            modifier = Modifier
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    val colors = MaterialTheme.colorScheme
+    var previous by remember(comic.id) { mutableStateOf(comic.isCollect) }
+    var burst by remember(comic.id) { mutableIntStateOf(0) }
+    LaunchedEffect(comic.isCollect) {
+        if (previous && !comic.isCollect) burst++
+        previous = comic.isCollect
+    }
+    val buttons: @Composable RowScope.() -> Unit = {
+        IconButton(onClick = onLike, enabled = canLike, modifier = Modifier.jellyPress()) {
+            Icon(
+                if (comic.isLike) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                if (comic.isLike) "取消喜欢" else "喜欢",
+                tint = if (comic.isLike) colors.error else colors.onSurface
+            )
+        }
+        IconButton(onClick = onCollect, enabled = canCollect, modifier = Modifier.jellyPress().particleBurst(burst)) {
+            Icon(
+                if (comic.isCollect) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                if (comic.isCollect) "取消收藏" else "收藏",
+                tint = if (comic.isCollect) colors.primary else colors.onSurface
+            )
+        }
+        IconButton(onClick = onDownload, modifier = Modifier.jellyPress()) { Icon(Icons.Rounded.Download, "缓存") }
+        if (comic.comicChapterList.isNotEmpty()) {
+            IconButton(onClick = onChapters, modifier = Modifier.jellyPress()) { Icon(Icons.AutoMirrored.Rounded.List, "全部章节") }
+        }
+    }
+    val readButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+        Button(
+            onClick = onRead, modifier = buttonModifier.heightIn(min = 50.dp).jellyPress(),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onLike) {
-                    if (comic.isLike) {
-                        Icon(Icons.Default.Favorite, contentDescription = "已喜欢", tint = MaterialTheme.colorScheme.error)
-                    } else {
-                        Icon(Icons.Default.FavoriteBorder, contentDescription = "喜欢")
-                    }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (lastId == null) "开始阅读" else "继续阅读", style = MaterialTheme.typography.titleSmall)
+                val index = if (lastId == null) -1 else comic.comicChapterList.indexOfFirst { it.id == lastId }
+                val position = when {
+                    index >= 0 && comic.comicChapterList.size > 1 -> "第 ${comic.comicChapterList[index].sortOrder?.takeIf { it > 0 } ?: index + 1} 话"
+                    offline -> "已缓存"
+                    else -> null
                 }
-                IconButton(onClick = onCollect) {
-                    if (comic.isCollect) {
-                        Icon(Icons.Filled.Bookmark, contentDescription = "已收藏", tint = MaterialTheme.colorScheme.tertiary)
-                    } else {
-                        Icon(Icons.Filled.BookmarkBorder, contentDescription = "收藏")
-                    }
-                }
-                IconButton(onClick = onDownload) {
-                    Icon(Icons.Default.Download, contentDescription = "缓存")
-                }
+                if (position != null) Text(position, style = MaterialTheme.typography.labelSmall)
             }
-            if (comic.comicChapterList.isEmpty()) {
-                Button(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { onRead(lastReadChapterId ?: comic.id) }
-                ) {
-                    Text(readLabel, maxLines = 1)
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // 「章节」是次要操作，用 Outlined 与主操作拉开层级，宽度也只占三分之一
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        onClick = onChapters
-                    ) {
-                        Text("章节", maxLines = 1)
-                    }
-                    Button(
-                        modifier = Modifier.weight(2f),
-                        onClick = {
-                            val targetChapterId = lastReadChapterId
-                                ?: comic.comicChapterList.firstOrNull()?.id
-                                ?: comic.id
-                            onRead(targetChapterId)
-                        }
-                    ) {
-                        Text(readLabel, maxLines = 1)
-                    }
-                }
+        }
+    }
+    BoxWithConstraints(Modifier.widthIn(max = 560.dp).fillMaxWidth().liquidGlass(32.dp).padding(8.dp)) {
+        if (maxWidth < 308.dp || LocalDensity.current.fontScale > 1.3f) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, content = buttons)
+                readButton(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                buttons()
+                Spacer(Modifier.width(4.dp))
+                readButton(Modifier.weight(1f))
             }
         }
     }
